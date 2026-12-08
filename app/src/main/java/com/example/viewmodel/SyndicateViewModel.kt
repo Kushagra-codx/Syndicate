@@ -53,6 +53,12 @@ class SyndicateViewModel(
         )
     }
 
+    // --- Title Screen Transition ---
+
+    fun enterSetupFromTitle() {
+        _uiState.update { it.copy(phase = GamePhase.Setup) }
+    }
+
     // --- Setup & Roster Actions ---
 
     fun onPlayerNameInputChanged(value: String) {

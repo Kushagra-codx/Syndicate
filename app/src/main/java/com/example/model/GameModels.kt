@@ -250,6 +250,7 @@ enum class WinningFaction(
 
 @Immutable
 sealed interface GamePhase {
+    data object Title : GamePhase
     data object Setup : GamePhase
     data object NarratorHandoff : GamePhase
     data object GodMode : GamePhase
@@ -281,7 +282,7 @@ data class SyndicateUiState(
     val roleAllocation: RoleAllocation = RoleAllocation(),
     val appliedRecommendation: RecommendedPreset? = null,
     val showRebalancePrompt: Boolean = false,
-    val phase: GamePhase = GamePhase.Setup,
+    val phase: GamePhase = GamePhase.Title,
     val assignedNarrator: RosterPlayer? = null,
     val wasNarratorAutoAssigned: Boolean = false,
     val activePlayers: List<ActivePlayer> = emptyList(),

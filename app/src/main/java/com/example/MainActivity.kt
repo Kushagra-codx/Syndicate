@@ -33,6 +33,7 @@ import com.example.ui.screens.NarratorHandoffScreen
 import com.example.ui.screens.NightEngineScreen
 import com.example.ui.screens.ReturnToNarratorScreen
 import com.example.ui.screens.SetupScreen
+import com.example.ui.screens.TitleScreen
 import com.example.ui.theme.AgedBrass
 import com.example.ui.theme.OxbloodText
 import com.example.ui.theme.ParchmentCream
@@ -74,7 +75,7 @@ fun SyndicateAppRoot(
     val closeGodModePeek = remember(viewModel) { { viewModel.setGodModePeekOpen(false) } }
 
     // Intercept system back during active games to preserve secrecy & prevent accidental resets
-    BackHandler(enabled = state.phase !is GamePhase.Setup) {
+    BackHandler(enabled = state.phase !is GamePhase.Title && state.phase !is GamePhase.Setup) {
         when {
             state.isRoleGuideOpen -> viewModel.setRoleGuideOpen(false)
             state.isGodModePeekOpen -> viewModel.setGodModePeekOpen(false)
@@ -85,10 +86,18 @@ fun SyndicateAppRoot(
 
     Crossfade(
         targetState = state.phase,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 320),
         label = "syndicate_phase_transition"
     ) { phase ->
         when (phase) {
+            GamePhase.Title -> {
+                TitleScreen(
+                    caseNumber = state.caseNumber,
+                    isActive = state.phase == GamePhase.Title,
+                    onPlayClick = viewModel::enterSetupFromTitle
+                )
+            }
+
             GamePhase.Setup -> {
                 SetupScreen(
                     state = state,
