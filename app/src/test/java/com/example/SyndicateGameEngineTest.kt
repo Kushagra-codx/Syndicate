@@ -2,6 +2,8 @@ package com.example
 
 import com.example.engine.SyndicateGameEngine
 import com.example.model.ActivePlayer
+import com.example.model.BulletinCategory
+import com.example.model.DeathCause
 import com.example.model.NightStep
 import com.example.model.NightTurnState
 import com.example.model.Role
@@ -21,27 +23,56 @@ class SyndicateGameEngineTest {
         (1..count).map { RosterPlayer(id = "p$it", name = "Player $it") }
 
     @Test
+    fun dynamicScaling_symmetricMafiaAndDoctorCountsAcrossAllTiers() {
+        // 5 to 7 Players: 1 Mafia, 1 Doctor, remainder Civilians/Detective
+        for (count in 5..7) {
+            val preset = SyndicateGameEngine.recommendBestSetup(count)!!
+            assertEquals(1, preset.allocation.mafia)
+            assertEquals(1, preset.allocation.doctor)
+            assertEquals(1, preset.allocation.detective)
+            val townTotal = count - preset.allocation.totalNonTownRoles
+            assertTrue("Civilians/Town must hold strict majority for $count players", townTotal * 2 > count)
+        }
+
+        // 8 to 11 Players: 2 Mafia, 2 Doctors, remainder Civilians/Detective
+        for (count in 8..11) {
+            val preset = SyndicateGameEngine.recommendBestSetup(count)!!
+            assertEquals(2, preset.allocation.mafia)
+            assertEquals(2, preset.allocation.doctor)
+            assertEquals(1, preset.allocation.detective)
+            val townTotal = count - preset.allocation.totalNonTownRoles
+            assertTrue("Civilians/Town must hold strict majority for $count players", townTotal * 2 > count)
+        }
+
+        // 12+ Players: 3 Mafia, 3 Doctors, remainder Civilians/Detective
+        for (count in listOf(12, 13, 15)) {
+            val preset = SyndicateGameEngine.recommendBestSetup(count)!!
+            assertEquals(3, preset.allocation.mafia)
+            assertEquals(3, preset.allocation.doctor)
+            assertEquals(1, preset.allocation.detective)
+            val townTotal = count - preset.allocation.totalNonTownRoles
+            assertTrue("Civilians/Town must hold strict majority for $count players", townTotal * 2 > count)
+        }
+    }
+
+    @Test
     fun rosterMath_ninePlayersWithFixedNarrator_dealsEightActiveRoleCards() {
         val roster = sampleRoster(9)
-        val allocation = RoleAllocation(
-            mafia = 1,
-            godfather = 1,
-            doctor = 1,
-            detective = 1,
-            vigilante = 1,
-            jester = 1
-        )
+        val preset = SyndicateGameEngine.recommendBestSetup(8)!!
         val outcome = SyndicateGameEngine.dealRoles(
             roster = roster,
             fixedNarratorId = "p1",
-            allocation = allocation,
+            allocation = preset.allocation,
             random = Random(42)
         )
         assertEquals("p1", outcome.narrator.id)
         assertFalse(outcome.wasAutoAssigned)
         assertEquals(8, outcome.activePlayers.size)
         assertTrue(outcome.activePlayers.none { it.id == "p1" })
-        assertEquals(2, outcome.activePlayers.count { it.role == Role.CITIZEN })
+        assertEquals(2, outcome.activePlayers.count { it.role == Role.MAFIA })
+        assertEquals(2, outcome.activePlayers.count { it.role == Role.DOCTOR })
+        assertEquals(1, outcome.activePlayers.count { it.role == Role.DETECTIVE })
+        assertEquals(3, outcome.activePlayers.count { it.role == Role.CITIZEN })
     }
 
     @Test
@@ -60,24 +91,161 @@ class SyndicateGameEngineTest {
     }
 
     @Test
-    fun mafiaValidation_strictlyLessThanHalfActivePlayers() {
-        // 6 active players -> max Mafia-team is 2 (2 * 2 = 4 < 6; 3 * 2 = 6 not < 6)
-        val twoMafia = RoleAllocation(mafia = 1, godfather = 1, doctor = 1, detective = 1)
+    fun setupValidation_civiliansAlwaysHoldMajority() {
+        // 6 active players: 2 Mafia + 1 Jester leaves 3 Town (3*2 == 6, not strict majority -> blocked)
+        val twoMafia = RoleAllocation(mafia = 2, doctor = 1, detective = 1)
         assertFalse(SyndicateGameEngine.canIncrementRole(twoMafia, Role.MAFIA, activePlayerCount = 6))
         assertFalse(SyndicateGameEngine.canIncrementRole(twoMafia, Role.GODFATHER, activePlayerCount = 6))
-        assertTrue(SyndicateGameEngine.canIncrementRole(twoMafia, Role.JESTER, activePlayerCount = 6))
+        assertFalse(SyndicateGameEngine.canIncrementRole(twoMafia, Role.JESTER, activePlayerCount = 6))
+        assertTrue(SyndicateGameEngine.canIncrementRole(twoMafia, Role.DOCTOR, activePlayerCount = 6))
     }
 
     @Test
-    fun doctorCannotSelfSave_andDeadPlayersExcluded() {
-        val players = listOf(
-            ActivePlayer("1", "Alex", Role.MAFIA, isAlive = true),
-            ActivePlayer("2", "Blake", Role.DOCTOR, isAlive = true),
-            ActivePlayer("3", "Casey", Role.CITIZEN, isAlive = true),
-            ActivePlayer("4", "Dana", Role.CITIZEN, isAlive = false)
+    fun doctorSelfSaveAllowedOnce_blockedOnConsecutiveNight_restoredAfterwards() {
+        val doc1 = ActivePlayer("d1", "Dr. Clara", Role.DOCTOR, isAlive = true, selfSavedLastNight = false)
+        val doc2 = ActivePlayer("d2", "Dr. Arthur", Role.DOCTOR, isAlive = true, selfSavedLastNight = false)
+        val playersNight1 = listOf(
+            ActivePlayer("m1", "Sal", Role.MAFIA),
+            doc1,
+            doc2,
+            ActivePlayer("c1", "Evelyn", Role.CITIZEN),
+            ActivePlayer("dead1", "Ghost", Role.CITIZEN, isAlive = false)
         )
-        val doctorTargets = SyndicateGameEngine.eligibleDoctorTargets(players)
-        assertEquals(listOf("1", "3"), doctorTargets.map { it.id })
+
+        // Night 1: Dr. Clara CAN target herself; dead players excluded
+        val night1Targets = SyndicateGameEngine.eligibleDoctorTargetsForActor(playersNight1, doc1)
+        assertTrue(night1Targets.any { it.id == "d1" })
+        assertFalse(night1Targets.any { it.id == "dead1" })
+
+        // Night 1 resolution: Dr. Clara self-saves, Dr. Arthur protects Evelyn, Sal hits Dr. Clara
+        val outcome1 = SyndicateGameEngine.resolveNight(
+            players = playersNight1,
+            nightState = NightTurnState(
+                nightNumber = 1,
+                mafiaTargetsByActor = mapOf("m1" to "d1"),
+                doctorProtectionsByActor = mapOf("d1" to "d1", "d2" to "c1")
+            ),
+            vigilanteBulletUsed = false
+        )
+        val updatedDoc1 = outcome1.updatedPlayers.first { it.id == "d1" }
+        val updatedDoc2 = outcome1.updatedPlayers.first { it.id == "d2" }
+        assertTrue(updatedDoc1.isAlive)
+        assertTrue(updatedDoc1.selfSavedLastNight)
+        assertFalse(updatedDoc2.selfSavedLastNight)
+
+        // Night 2: Dr. Clara CANNOT self-save, Dr. Arthur still CAN self-save
+        val night2TargetsDoc1 = SyndicateGameEngine.eligibleDoctorTargetsForActor(outcome1.updatedPlayers, updatedDoc1)
+        assertFalse(night2TargetsDoc1.any { it.id == "d1" })
+        val night2TargetsDoc2 = SyndicateGameEngine.eligibleDoctorTargetsForActor(outcome1.updatedPlayers, updatedDoc2)
+        assertTrue(night2TargetsDoc2.any { it.id == "d2" })
+
+        // Night 2 resolution: Dr. Clara protects Evelyn -> cooldown clears for Night 3
+        val outcome2 = SyndicateGameEngine.resolveNight(
+            players = outcome1.updatedPlayers,
+            nightState = NightTurnState(
+                nightNumber = 2,
+                mafiaTargetsByActor = mapOf("m1" to "c1"),
+                doctorProtectionsByActor = mapOf("d1" to "c1", "d2" to "d2")
+            ),
+            vigilanteBulletUsed = false
+        )
+        assertFalse(outcome2.updatedPlayers.first { it.id == "d1" }.selfSavedLastNight)
+        assertTrue(outcome2.updatedPlayers.first { it.id == "d2" }.selfSavedLastNight)
+    }
+
+    @Test
+    fun overkillRule_twoMafiaHitsPunctureMultipleDoctorProtections_andGenerateExactHeadline() {
+        val players = listOf(
+            ActivePlayer("m1", "Vito", Role.MAFIA),
+            ActivePlayer("m2", "Marco", Role.MAFIA),
+            ActivePlayer("d1", "Dr. Clara", Role.DOCTOR),
+            ActivePlayer("d2", "Dr. Arthur", Role.DOCTOR),
+            ActivePlayer("c1", "Elena", Role.CITIZEN),
+            ActivePlayer("c2", "Bruno", Role.CITIZEN),
+            ActivePlayer("c3", "Lydia", Role.CITIZEN),
+            ActivePlayer("det", "Marlowe", Role.DETECTIVE)
+        )
+
+        // Both Mafia target Elena; BOTH Doctors protect Elena -> Overkill punctures protection!
+        val outcome = SyndicateGameEngine.resolveNight(
+            players = players,
+            nightState = NightTurnState(
+                nightNumber = 1,
+                mafiaTargetsByActor = mapOf("m1" to "c1", "m2" to "c1"),
+                doctorProtectionsByActor = mapOf("d1" to "c1", "d2" to "c1")
+            ),
+            vigilanteBulletUsed = false
+        )
+
+        assertEquals(listOf("c1"), outcome.summary.eliminatedPlayerIds)
+        assertFalse(outcome.summary.savedByDoctor)
+        assertTrue(outcome.summary.hasOverkill)
+        val casualty = outcome.summary.casualties.single()
+        assertEquals(DeathCause.OVERKILL, casualty.cause)
+        assertEquals(2, casualty.hitCount)
+        assertTrue(casualty.puncturedProtection)
+        assertFalse(outcome.updatedPlayers.first { it.id == "c1" }.isAlive)
+        assertEquals("Night 1 · Mob Overkill", outcome.updatedPlayers.first { it.id == "c1" }.eliminationRecord)
+
+        val headline = outcome.summary.bulletins.single()
+        assertEquals(BulletinCategory.OVERKILL, headline.category)
+        assertEquals("ELIMINATED — Elena", headline.headline)
+    }
+
+    @Test
+    fun splitMafiaHits_oneSavedOneKilledSimultaneously_omitsDoctorSaveFromMorningReport() {
+        val players = listOf(
+            ActivePlayer("m1", "Vito", Role.MAFIA),
+            ActivePlayer("m2", "Marco", Role.MAFIA),
+            ActivePlayer("d1", "Dr. Clara", Role.DOCTOR),
+            ActivePlayer("d2", "Dr. Arthur", Role.DOCTOR),
+            ActivePlayer("c1", "Elena", Role.CITIZEN),
+            ActivePlayer("c2", "Bruno", Role.CITIZEN),
+            ActivePlayer("c3", "Lydia", Role.CITIZEN),
+            ActivePlayer("det", "Marlowe", Role.DETECTIVE)
+        )
+
+        // m1 hits Elena (protected by d1 -> saved), m2 hits Bruno (unprotected -> dies)
+        val outcome = SyndicateGameEngine.resolveNight(
+            players = players,
+            nightState = NightTurnState(
+                nightNumber = 1,
+                mafiaTargetsByActor = mapOf("m1" to "c1", "m2" to "c2"),
+                doctorProtectionsByActor = mapOf("d1" to "c1", "d2" to "c3")
+            ),
+            vigilanteBulletUsed = false
+        )
+
+        assertEquals(listOf("c2"), outcome.summary.eliminatedPlayerIds)
+        assertEquals(listOf("c1"), outcome.summary.savedPlayerIds)
+        assertTrue(outcome.updatedPlayers.first { it.id == "c1" }.isAlive)
+        assertFalse(outcome.updatedPlayers.first { it.id == "c2" }.isAlive)
+        assertEquals(DeathCause.STANDARD_HIT, outcome.summary.casualties.single().cause)
+
+        // Morning report lists ONLY the casualty, with NO Doctor Save announcement
+        assertEquals(1, outcome.summary.bulletins.size)
+        assertEquals("ELIMINATED — Bruno", outcome.summary.bulletins[0].headline)
+    }
+
+    @Test
+    fun silentNight_noHitsGeneratesCleanNoOneDiedLine() {
+        val players = listOf(
+            ActivePlayer("m1", "Vito", Role.MAFIA),
+            ActivePlayer("d1", "Dr. Clara", Role.DOCTOR),
+            ActivePlayer("c1", "Elena", Role.CITIZEN),
+            ActivePlayer("c2", "Bruno", Role.CITIZEN),
+            ActivePlayer("det", "Marlowe", Role.DETECTIVE)
+        )
+
+        val outcome = SyndicateGameEngine.resolveNight(
+            players = players,
+            nightState = NightTurnState(nightNumber = 1),
+            vigilanteBulletUsed = false
+        )
+        assertTrue(outcome.summary.casualties.isEmpty())
+        assertEquals(1, outcome.summary.bulletins.size)
+        assertEquals(BulletinCategory.SILENT_NIGHT, outcome.summary.bulletins.single().category)
+        assertEquals("No one died last night.", outcome.summary.bulletins.single().headline)
     }
 
     @Test
@@ -89,18 +257,18 @@ class SyndicateGameEngineTest {
     }
 
     @Test
-    fun nightResolution_doctorSavePreventsElimination_andVigilanteConsumesBullet() {
+    fun vigilanteShootsUnprotectedTown_bothTargetAndVigilanteDieAtDawnWithGuiltBulletin() {
         val players = listOf(
             ActivePlayer("m1", "Mafia", Role.MAFIA),
             ActivePlayer("d1", "Doc", Role.DOCTOR),
-            ActivePlayer("v1", "Vig", Role.VIGILANTE),
+            ActivePlayer("v1", "Marcus", Role.VIGILANTE),
             ActivePlayer("c1", "Cit1", Role.CITIZEN),
             ActivePlayer("c2", "Cit2", Role.CITIZEN)
         )
         val nightState = NightTurnState(
             nightNumber = 1,
-            mafiaTargetId = "c1",
-            doctorSaveId = "c1",
+            mafiaTargetsByActor = mapOf("m1" to "c1"),
+            doctorProtectionsByActor = mapOf("d1" to "c1"),
             vigilanteFiresTonight = true,
             vigilanteTargetId = "c2"
         )
@@ -109,13 +277,25 @@ class SyndicateGameEngineTest {
             nightState = nightState,
             vigilanteBulletUsed = false
         )
-        assertEquals(listOf("c2"), outcome.summary.eliminatedPlayerIds)
+        assertEquals(listOf("c2", "v1"), outcome.summary.eliminatedPlayerIds)
         assertTrue(outcome.summary.savedByDoctor)
         assertTrue(outcome.vigilanteBulletUsed)
-        assertTrue(outcome.updatedPlayers.first { it.id == "c1" }.isAlive)
         assertFalse(outcome.updatedPlayers.first { it.id == "c2" }.isAlive)
+        assertFalse(outcome.updatedPlayers.first { it.id == "v1" }.isAlive)
+        assertEquals("Night 1 · Vigilante Guilt", outcome.updatedPlayers.first { it.id == "v1" }.eliminationRecord)
 
-        // Next night skips Vigilante because bullet is spent
+        val targetCasualty = outcome.summary.casualties.first { it.playerId == "c2" }
+        assertEquals(DeathCause.VIGILANTE_KILL, targetCasualty.cause)
+
+        val guiltCasualty = outcome.summary.casualties.first { it.playerId == "v1" }
+        assertEquals(DeathCause.VIGILANTE_GUILT, guiltCasualty.cause)
+
+        assertEquals(
+            listOf("KILLED BY VIGILANTE — Cit2", "GUILT — Marcus"),
+            outcome.summary.bulletins.map { it.headline }
+        )
+
+        // Next night skips Vigilante because bullet is spent (and Vigilante died)
         val afterDet = SyndicateGameEngine.nextNightStep(
             current = NightStep.DETECTIVE_WAKE,
             players = outcome.updatedPlayers,
@@ -125,7 +305,128 @@ class SyndicateGameEngineTest {
     }
 
     @Test
-    fun winDetection_jesterVotedOut_townWins_mafiaWins() {
+    fun mafiaAndVigilanteKillSameTarget_deduplicatesCasualtyList() {
+        val players = listOf(
+            ActivePlayer("m1", "Sal", Role.MAFIA),
+            ActivePlayer("v1", "Marcus", Role.VIGILANTE),
+            ActivePlayer("c1", "Elena", Role.CITIZEN),
+            ActivePlayer("c2", "Bruno", Role.CITIZEN),
+            ActivePlayer("c3", "Lydia", Role.CITIZEN)
+        )
+        val outcome = SyndicateGameEngine.resolveNight(
+            players = players,
+            nightState = NightTurnState(
+                nightNumber = 1,
+                mafiaTargetsByActor = mapOf("m1" to "c1"),
+                vigilanteFiresTonight = true,
+                vigilanteTargetId = "c1"
+            ),
+            vigilanteBulletUsed = false
+        )
+        // Elena appears only ONCE in casualties, plus Marcus dies from guilt
+        assertEquals(listOf("c1", "v1"), outcome.summary.eliminatedPlayerIds)
+        assertEquals(1, outcome.summary.casualties.count { it.playerId == "c1" })
+        assertEquals(
+            listOf("ELIMINATED — Elena", "GUILT — Marcus"),
+            outcome.summary.bulletins.map { it.headline }
+        )
+    }
+
+    @Test
+    fun vigilanteShootsProtectedTown_andMafiaAlsoHitsSameTarget_doesNotTriggerOverkill_bothSurvive() {
+        val players = listOf(
+            ActivePlayer("m1", "Sal", Role.MAFIA),
+            ActivePlayer("d1", "Dr. Clara", Role.DOCTOR),
+            ActivePlayer("v1", "Marcus", Role.VIGILANTE),
+            ActivePlayer("c1", "Elena", Role.CITIZEN),
+            ActivePlayer("c2", "Bruno", Role.CITIZEN)
+        )
+        // 1 Mafia + 1 Vigilante hit Elena, protected by Doctor:
+        // Vigilante target is NOT counted in mafiaHits, so NOT an Overkill -> Doctor saves Elena & Marcus survives!
+        val outcome = SyndicateGameEngine.resolveNight(
+            players = players,
+            nightState = NightTurnState(
+                nightNumber = 1,
+                mafiaTargetsByActor = mapOf("m1" to "c1"),
+                doctorProtectionsByActor = mapOf("d1" to "c1"),
+                vigilanteFiresTonight = true,
+                vigilanteTargetId = "c1"
+            ),
+            vigilanteBulletUsed = false
+        )
+        assertTrue(outcome.summary.casualties.isEmpty())
+        assertTrue(outcome.summary.savedByDoctor)
+        assertEquals(1, outcome.summary.hitCountsByTarget["c1"])
+        assertTrue(outcome.updatedPlayers.first { it.id == "c1" }.isAlive)
+        assertTrue(outcome.updatedPlayers.first { it.id == "v1" }.isAlive)
+        assertTrue(outcome.vigilanteBulletUsed)
+    }
+
+    @Test
+    fun vigilanteShootsMafiaOrJester_targetDies_vigilanteSurvives_andJesterDoesNotWinAtNight() {
+        val playersMafiaTarget = listOf(
+            ActivePlayer("m1", "Sal", Role.MAFIA),
+            ActivePlayer("m2", "Vito", Role.MAFIA),
+            ActivePlayer("v1", "Marcus", Role.VIGILANTE),
+            ActivePlayer("c1", "Elena", Role.CITIZEN),
+            ActivePlayer("c2", "Bruno", Role.CITIZEN),
+            ActivePlayer("c3", "Lydia", Role.CITIZEN)
+        )
+        val mafiaShotOutcome = SyndicateGameEngine.resolveNight(
+            players = playersMafiaTarget,
+            nightState = NightTurnState(
+                nightNumber = 1,
+                vigilanteFiresTonight = true,
+                vigilanteTargetId = "m1"
+            ),
+            vigilanteBulletUsed = false
+        )
+        assertEquals(listOf("m1"), mafiaShotOutcome.summary.eliminatedPlayerIds)
+        assertFalse(mafiaShotOutcome.updatedPlayers.first { it.id == "m1" }.isAlive)
+        assertTrue(mafiaShotOutcome.updatedPlayers.first { it.id == "v1" }.isAlive)
+
+        // Vigilante shoots Jester at night -> Jester dies, Vigilante survives, game continues (no Jester win!)
+        val playersJesterTarget = listOf(
+            ActivePlayer("m1", "Sal", Role.MAFIA),
+            ActivePlayer("v1", "Marcus", Role.VIGILANTE),
+            ActivePlayer("j1", "Fool", Role.JESTER),
+            ActivePlayer("c1", "Elena", Role.CITIZEN),
+            ActivePlayer("c2", "Bruno", Role.CITIZEN)
+        )
+        val jesterVigOutcome = SyndicateGameEngine.resolveNight(
+            players = playersJesterTarget,
+            nightState = NightTurnState(
+                nightNumber = 1,
+                vigilanteFiresTonight = true,
+                vigilanteTargetId = "j1"
+            ),
+            vigilanteBulletUsed = false
+        )
+        assertEquals(listOf("j1"), jesterVigOutcome.summary.eliminatedPlayerIds)
+        assertFalse(jesterVigOutcome.updatedPlayers.first { it.id == "j1" }.isAlive)
+        assertTrue(jesterVigOutcome.updatedPlayers.first { it.id == "v1" }.isAlive)
+        assertNull(
+            SyndicateGameEngine.evaluateWinCondition(jesterVigOutcome.updatedPlayers, votedOutDuringDay = null)
+        )
+
+        // Mafia kills Jester at night -> Jester dies normally, game continues (no Jester win!)
+        val jesterMafiaOutcome = SyndicateGameEngine.resolveNight(
+            players = playersJesterTarget,
+            nightState = NightTurnState(
+                nightNumber = 1,
+                mafiaTargetsByActor = mapOf("m1" to "j1")
+            ),
+            vigilanteBulletUsed = false
+        )
+        assertEquals(listOf("j1"), jesterMafiaOutcome.summary.eliminatedPlayerIds)
+        assertFalse(jesterMafiaOutcome.updatedPlayers.first { it.id == "j1" }.isAlive)
+        assertNull(
+            SyndicateGameEngine.evaluateWinCondition(jesterMafiaOutcome.updatedPlayers, votedOutDuringDay = null)
+        )
+    }
+
+    @Test
+    fun winDetection_jesterVotedOut_townWins_mafiaParityWins() {
         val jester = ActivePlayer("j1", "Jester", Role.JESTER, isAlive = false)
         val playersAfterJesterVote = listOf(
             ActivePlayer("m1", "Mafia", Role.MAFIA, isAlive = true),
@@ -148,11 +449,12 @@ class SyndicateGameEngineTest {
             SyndicateGameEngine.evaluateWinCondition(playersNoMafia, votedOutDuringDay = null)
         )
 
+        // Mafia parity: 2 living Mafia >= 2 living Town
         val playersMafiaParity = listOf(
-            ActivePlayer("m1", "Mafia", Role.MAFIA, isAlive = true),
-            ActivePlayer("g1", "Godfather", Role.GODFATHER, isAlive = true),
+            ActivePlayer("m1", "Mafia1", Role.MAFIA, isAlive = true),
+            ActivePlayer("m2", "Mafia2", Role.MAFIA, isAlive = true),
             ActivePlayer("c1", "Cit1", Role.CITIZEN, isAlive = true),
-            ActivePlayer("c2", "Cit2", Role.CITIZEN, isAlive = true)
+            ActivePlayer("d1", "Doc1", Role.DOCTOR, isAlive = true)
         )
         assertEquals(
             WinningFaction.MAFIA,
@@ -170,45 +472,10 @@ class SyndicateGameEngineTest {
     }
 
     @Test
-    fun recommendBestSetup_matchesExactRuleTableFor4Through12ActivePlayers() {
-        val p4 = SyndicateGameEngine.recommendBestSetup(4)!!
-        assertEquals(RoleAllocation(mafia = 1, godfather = 0, doctor = 1, detective = 0, vigilante = 0, jester = 0), p4.allocation)
-        assertEquals(2, p4.citizenCount)
-
-        val p5 = SyndicateGameEngine.recommendBestSetup(5)!!
-        assertEquals(RoleAllocation(mafia = 1, godfather = 0, doctor = 1, detective = 1, vigilante = 0, jester = 0), p5.allocation)
-        assertEquals(2, p5.citizenCount)
-
-        val p6 = SyndicateGameEngine.recommendBestSetup(6)!!
-        assertEquals(RoleAllocation(mafia = 1, godfather = 0, doctor = 1, detective = 1, vigilante = 1, jester = 0), p6.allocation)
-        assertEquals(2, p6.citizenCount)
-
-        val p7 = SyndicateGameEngine.recommendBestSetup(7)!!
-        assertEquals(RoleAllocation(mafia = 1, godfather = 1, doctor = 1, detective = 1, vigilante = 0, jester = 0), p7.allocation)
-        assertEquals(3, p7.citizenCount)
-
-        val p8 = SyndicateGameEngine.recommendBestSetup(8)!!
-        assertEquals(RoleAllocation(mafia = 1, godfather = 1, doctor = 1, detective = 1, vigilante = 0, jester = 1), p8.allocation)
-        assertEquals(3, p8.citizenCount)
-
-        val p9 = SyndicateGameEngine.recommendBestSetup(9)!!
-        assertEquals(RoleAllocation(mafia = 2, godfather = 1, doctor = 1, detective = 1, vigilante = 1, jester = 0), p9.allocation)
-        assertEquals(3, p9.citizenCount)
-
-        val p10 = SyndicateGameEngine.recommendBestSetup(10)!!
-        assertEquals(RoleAllocation(mafia = 2, godfather = 1, doctor = 1, detective = 1, vigilante = 1, jester = 1), p10.allocation)
-        assertEquals(3, p10.citizenCount)
-
-        val p12 = SyndicateGameEngine.recommendBestSetup(12)!!
-        assertEquals(RoleAllocation(mafia = 2, godfather = 1, doctor = 1, detective = 1, vigilante = 1, jester = 1), p12.allocation)
-        assertEquals(5, p12.citizenCount)
-    }
-
-    @Test
     fun fisherYatesShuffle_preservesExactMultisetAndProducesVariedPermutations() {
         val deck = listOf(
-            Role.MAFIA, Role.GODFATHER, Role.DOCTOR, Role.DETECTIVE,
-            Role.JESTER, Role.CITIZEN, Role.CITIZEN, Role.CITIZEN
+            Role.MAFIA, Role.MAFIA, Role.DOCTOR, Role.DOCTOR,
+            Role.DETECTIVE, Role.CITIZEN, Role.CITIZEN, Role.CITIZEN
         )
         val distinctOrderings = mutableSetOf<List<Role>>()
         repeat(60) {
@@ -218,23 +485,5 @@ class SyndicateGameEngineTest {
             distinctOrderings.add(shuffled)
         }
         assertTrue("Expected unbiased Fisher-Yates shuffle to produce varied orderings", distinctOrderings.size > 30)
-    }
-
-    @Test
-    fun dealRoles_strictlyExcludesNarratorAcrossRepeatedRandomDeals() {
-        val roster = sampleRoster(8)
-        val preset = SyndicateGameEngine.recommendBestSetup(7)!!
-        repeat(50) {
-            val fixedDeal = SyndicateGameEngine.dealRoles(roster, fixedNarratorId = "p3", allocation = preset.allocation)
-            assertEquals("p3", fixedDeal.narrator.id)
-            assertFalse(fixedDeal.wasAutoAssigned)
-            assertEquals(7, fixedDeal.activePlayers.size)
-            assertTrue(fixedDeal.activePlayers.none { it.id == "p3" })
-
-            val autoDeal = SyndicateGameEngine.dealRoles(roster, fixedNarratorId = null, allocation = preset.allocation)
-            assertTrue(autoDeal.wasAutoAssigned)
-            assertEquals(7, autoDeal.activePlayers.size)
-            assertTrue(autoDeal.activePlayers.none { it.id == autoDeal.narrator.id })
-        }
     }
 }

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -45,10 +47,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.engine.SyndicateGameEngine
 import com.example.model.ActivePlayer
+import com.example.model.BulletinCategory
+import com.example.model.DeathCause
 import com.example.model.NightStep
 import com.example.model.Role
 import com.example.model.SyndicateUiState
-import com.example.model.Team
 import com.example.ui.components.DossierPrimaryButton
 import com.example.ui.components.DossierTopBar
 import com.example.ui.components.RoleEmblem
@@ -76,9 +79,11 @@ import com.example.ui.theme.WarmBrassMuted
 fun NightEngineScreen(
     state: SyndicateUiState,
     onAdvanceFromNightfall: () -> Unit,
-    onSelectMafiaTarget: (String) -> Unit,
+    onSelectMafiaActorIndex: (Int) -> Unit,
+    onSelectMafiaTarget: (actorId: String, targetId: String) -> Unit,
     onConfirmMafiaStep: () -> Unit,
-    onSelectDoctorTarget: (String) -> Unit,
+    onSelectDoctorActorIndex: (Int) -> Unit,
+    onSelectDoctorTarget: (actorId: String, targetId: String) -> Unit,
     onConfirmDoctorStep: () -> Unit,
     onSelectDetectiveTarget: (String) -> Unit,
     onConfirmDetectiveStep: () -> Unit,
@@ -93,10 +98,49 @@ fun NightEngineScreen(
     val night = state.nightState
     val livingPlayers = remember(state.activePlayers) { state.livingPlayers }
     val eliminatedPlayers = remember(state.activePlayers) { state.activePlayers.filterNot { it.isAlive } }
-    val mafiaTargets = remember(state.activePlayers) { SyndicateGameEngine.eligibleMafiaTargets(state.activePlayers) }
-    val doctorTargets = remember(state.activePlayers) { SyndicateGameEngine.eligibleDoctorTargets(state.activePlayers) }
-    val detectiveTargets = remember(state.activePlayers) { SyndicateGameEngine.eligibleDetectiveTargets(state.activePlayers) }
-    val vigilanteTargets = remember(state.activePlayers) { SyndicateGameEngine.eligibleVigilanteTargets(state.activePlayers) }
+    val livingMafia = remember(state.activePlayers) { SyndicateGameEngine.livingMafiaActors(state.activePlayers) }
+    val livingDoctors = remember(state.activePlayers) { SyndicateGameEngine.livingDoctorActors(state.activePlayers) }
+
+    val safeMafiaIdx = if (livingMafia.isNotEmpty()) {
+        night.currentMafiaActorIndex.coerceIn(0, livingMafia.lastIndex)
+    } else 0
+    val activeMafiaActor = livingMafia.getOrNull(safeMafiaIdx)
+
+    val safeDoctorIdx = if (livingDoctors.isNotEmpty()) {
+        night.currentDoctorActorIndex.coerceIn(0, livingDoctors.lastIndex)
+    } else 0
+    val activeDoctorActor = livingDoctors.getOrNull(safeDoctorIdx)
+
+    val mafiaTargets = remember(state.activePlayers) {
+        SyndicateGameEngine.eligibleMafiaTargets(state.activePlayers)
+    }
+    val doctorTargets = remember(state.activePlayers, activeDoctorActor) {
+        if (activeDoctorActor != null) {
+            SyndicateGameEngine.eligibleDoctorTargetsForActor(state.activePlayers, activeDoctorActor)
+        } else {
+            emptyList()
+        }
+    }
+    val detectiveTargets = remember(state.activePlayers) {
+        SyndicateGameEngine.eligibleDetectiveTargets(state.activePlayers)
+    }
+    val vigilanteTargets = remember(state.activePlayers) {
+        SyndicateGameEngine.eligibleVigilanteTargets(state.activePlayers)
+    }
+
+    val mafiaHitCounts = remember(night.mafiaTargetsByActor) {
+        night.mafiaTargetsByActor.values.groupingBy { it }.eachCount()
+    }
+    val doctorShieldCounts = remember(night.doctorProtectionsByActor) {
+        night.doctorProtectionsByActor.values.groupingBy { it }.eachCount()
+    }
+
+    val currentMafiaChoice = activeMafiaActor?.let { night.mafiaTargetsByActor[it.id] }
+    val allMafiaChosen = livingMafia.all { night.mafiaTargetsByActor[it.id] != null }
+    val hasMoreMafiaActors = safeMafiaIdx < livingMafia.lastIndex
+
+    val currentDoctorChoice = activeDoctorActor?.let { night.doctorProtectionsByActor[it.id] }
+    val hasMoreDoctorActors = safeDoctorIdx < livingDoctors.lastIndex
 
     val (bottomLabel, bottomEnabled, bottomTag, bottomAction) = when (night.step) {
         NightStep.NIGHTFALL -> Quadruple(
@@ -105,18 +149,33 @@ fun NightEngineScreen(
             "nightfall_continue_button",
             onAdvanceFromNightfall
         )
-        NightStep.MAFIA_WAKE -> Quadruple(
-            "Confirm Mafia Target",
-            night.mafiaTargetId != null || mafiaTargets.isEmpty(),
-            "confirm_mafia_target_button",
-            onConfirmMafiaStep
-        )
-        NightStep.DOCTOR_WAKE -> Quadruple(
-            "Confirm Doctor Save",
-            night.doctorSaveId != null || doctorTargets.isEmpty(),
-            "confirm_doctor_save_button",
-            onConfirmDoctorStep
-        )
+        NightStep.MAFIA_WAKE -> {
+            val label = when {
+                livingMafia.size <= 1 -> "Confirm Mafia Target"
+                hasMoreMafiaActors -> "Next Mafia (${safeMafiaIdx + 2}/${livingMafia.size})"
+                !allMafiaChosen -> "Review Missing Mafia Pick"
+                else -> "Confirm All ${livingMafia.size} Mafia Hits"
+            }
+            Quadruple(
+                label,
+                currentMafiaChoice != null || mafiaTargets.isEmpty(),
+                "confirm_mafia_target_button",
+                onConfirmMafiaStep
+            )
+        }
+        NightStep.DOCTOR_WAKE -> {
+            val label = when {
+                livingDoctors.size <= 1 -> "Confirm Doctor Save"
+                hasMoreDoctorActors -> "Next Doctor (${safeDoctorIdx + 2}/${livingDoctors.size})"
+                else -> "Confirm All ${livingDoctors.size} Doctor Saves"
+            }
+            Quadruple(
+                label,
+                currentDoctorChoice != null || doctorTargets.isEmpty(),
+                "confirm_doctor_save_button",
+                onConfirmDoctorStep
+            )
+        }
         NightStep.DETECTIVE_WAKE -> Quadruple(
             "Confirm Investigation",
             night.detectiveInvestigatedId != null || detectiveTargets.isEmpty(),
@@ -197,14 +256,14 @@ fun NightEngineScreen(
             ) {
                 when (night.step) {
                     NightStep.NIGHTFALL -> {
-                        item(key = "script_nightfall") {
+                        item(key = "script_nightfall", contentType = "script") {
                             SpokenScriptCard(
                                 script = "Narrator says: 'Night falls over the city. Everyone close your eyes and go to sleep.'",
                                 stepLabel = "STEP 01 · NIGHTFALL",
                                 accentColor = AgedBrass
                             )
                         }
-                        item(key = "nightfall_schedule") {
+                        item(key = "nightfall_schedule", contentType = "schedule") {
                             NightScheduleBriefing(
                                 activePlayers = state.activePlayers,
                                 vigilanteBulletUsed = state.vigilanteBulletUsed
@@ -213,80 +272,149 @@ fun NightEngineScreen(
                     }
 
                     NightStep.MAFIA_WAKE -> {
-                        item(key = "script_mafia") {
+                        val actor = activeMafiaActor
+                        item(key = "script_mafia", contentType = "script") {
+                            val script = if (livingMafia.size > 1 && actor != null) {
+                                "Narrator says: 'Syndicate, open your eyes silently. ${actor.name} (Hitman ${safeMafiaIdx + 1} of ${livingMafia.size}), point to your target.'"
+                            } else {
+                                "Narrator says: 'Mafia, open your eyes silently and point to your target.'"
+                            }
                             SpokenScriptCard(
-                                script = "Narrator says: 'Mafia, open your eyes silently and point to your target.'",
-                                stepLabel = "STEP 02 · MAFIA WAKE-UP",
+                                script = script,
+                                stepLabel = "STEP 02 · MAFIA (${safeMafiaIdx + 1}/${livingMafia.size.coerceAtLeast(1)})",
                                 accentColor = OxbloodText
                             )
                         }
-                        item(key = "mafia_roster_hint") {
-                            val livingMafiaNames = state.livingPlayers
-                                .filter { it.role.team == Team.MAFIA }
-                                .joinToString(", ") { "${it.name} (${it.role.title})" }
-                            NarratorCueBanner(
-                                label = "LIVING SYNDICATE (EYES ONLY)",
-                                detail = livingMafiaNames,
-                                accentColor = OxbloodText
-                            )
+
+                        if (livingMafia.size > 1) {
+                            item(key = "mafia_actor_strip", contentType = "actor_strip") {
+                                MultiActorSwitcher(
+                                    header = "INDEPENDENT SYNDICATE HITS (2+ ON ONE TARGET = OVERKILL)",
+                                    actors = livingMafia,
+                                    selectedIndex = safeMafiaIdx,
+                                    completedActorIds = night.mafiaTargetsByActor.keys,
+                                    accentColor = OxbloodText,
+                                    accentFill = OxbloodWash,
+                                    onSelectIndex = onSelectMafiaActorIndex
+                                )
+                            }
+                        } else if (actor != null) {
+                            item(key = "mafia_single_cue", contentType = "cue_banner") {
+                                NarratorCueBanner(
+                                    label = "ACTING SYNDICATE OPERATIVE",
+                                    detail = "${actor.name} (${actor.role.title}) — selects 1 living target tonight.",
+                                    accentColor = OxbloodText
+                                )
+                            }
                         }
-                        items(mafiaTargets, key = { it.id }, contentType = { "night_target_row" }) { player ->
-                            TargetSelectionRow(
-                                player = player,
-                                selected = night.mafiaTargetId == player.id,
-                                selectedColor = OxbloodText,
-                                selectedFill = OxbloodWash,
-                                selectedStamp = "TARGET",
-                                onClick = { onSelectMafiaTarget(player.id) },
-                                testTag = "mafia_target_${player.id}"
-                            )
+
+                        if (actor != null) {
+                            items(mafiaTargets, key = { it.id }, contentType = { "night_target_row" }) { player ->
+                                val isCurrentActorPick = currentMafiaChoice == player.id
+                                val totalHitsOnPlayer = mafiaHitCounts[player.id] ?: 0
+                                val secondaryBadge = when {
+                                    totalHitsOnPlayer >= 2 -> "${totalHitsOnPlayer} HITS · OVERKILL"
+                                    totalHitsOnPlayer == 1 && !isCurrentActorPick -> "1 HIT · TAP FOR OVERKILL"
+                                    else -> null
+                                }
+                                TargetSelectionRow(
+                                    player = player,
+                                    selected = isCurrentActorPick,
+                                    selectedColor = OxbloodText,
+                                    selectedFill = OxbloodWash,
+                                    selectedStamp = if (totalHitsOnPlayer >= 2) "OVERKILL ($totalHitsOnPlayer)" else "TARGET",
+                                    secondaryHint = secondaryBadge,
+                                    secondaryHintColor = if (totalHitsOnPlayer >= 2) OxbloodText else AgedBrass,
+                                    onClick = { onSelectMafiaTarget(actor.id, player.id) },
+                                    testTag = "mafia_target_${player.id}"
+                                )
+                            }
                         }
+
                         if (eliminatedPlayers.isNotEmpty()) {
-                            item(key = "eliminated_section_mafia") {
+                            item(key = "eliminated_section_mafia", contentType = "eliminated") {
                                 DimmedEliminatedRoster(eliminatedPlayers)
                             }
                         }
                     }
 
                     NightStep.DOCTOR_WAKE -> {
-                        item(key = "script_doctor") {
+                        val doctor = activeDoctorActor
+                        item(key = "script_doctor", contentType = "script") {
+                            val script = if (livingDoctors.size > 1 && doctor != null) {
+                                "Narrator says: 'Mafia sleep. Doctor ${safeDoctorIdx + 1} of ${livingDoctors.size} (${doctor.name}), open your eyes and point to who you want to protect.'"
+                            } else {
+                                "Narrator says: 'Mafia sleep. Doctor, open your eyes and point to who you want to protect.'"
+                            }
                             SpokenScriptCard(
-                                script = "Narrator says: 'Mafia sleep. Doctor, open your eyes and point to who you want to save.'",
-                                stepLabel = "STEP 03 · DOCTOR WAKE-UP",
+                                script = script,
+                                stepLabel = "STEP 03 · DOCTOR (${safeDoctorIdx + 1}/${livingDoctors.size.coerceAtLeast(1)})",
                                 accentColor = AgedBrass
                             )
                         }
-                        item(key = "doctor_rule_banner") {
-                            val livingDoctors = state.livingPlayers.filter { it.role == Role.DOCTOR }
-                            val doctorNames = livingDoctors.joinToString(", ") { it.name }
-                            NarratorCueBanner(
-                                label = "DOCTOR: ${doctorNames.uppercase()}",
-                                detail = "Self-save is prohibited (Doctor excluded below). Repeat saves on other living players are allowed.",
-                                accentColor = AgedBrass
-                            )
+
+                        if (livingDoctors.size > 1) {
+                            item(key = "doctor_actor_strip", contentType = "actor_strip") {
+                                MultiActorSwitcher(
+                                    header = "INDEPENDENT DOCTORS (EACH PROTECTS 1 LIVING PLAYER)",
+                                    actors = livingDoctors,
+                                    selectedIndex = safeDoctorIdx,
+                                    completedActorIds = night.doctorProtectionsByActor.keys,
+                                    accentColor = VerdigrisInk,
+                                    accentFill = VerdigrisWash,
+                                    onSelectIndex = onSelectDoctorActorIndex
+                                )
+                            }
                         }
-                        items(doctorTargets, key = { it.id }, contentType = { "night_target_row" }) { player ->
-                            TargetSelectionRow(
-                                player = player,
-                                selected = night.doctorSaveId == player.id,
-                                selectedColor = VerdigrisInk,
-                                selectedFill = VerdigrisWash,
-                                selectedStamp = "PROTECTED",
-                                onClick = { onSelectDoctorTarget(player.id) },
-                                testTag = "doctor_target_${player.id}"
-                            )
+
+                        if (doctor != null) {
+                            item(key = "doctor_rule_banner", contentType = "cue_banner") {
+                                val cooldownNote = if (doctor.selfSavedLastNight) {
+                                    "SELF-SAVE COOLDOWN ACTIVE: ${doctor.name} protected themselves last night and cannot self-save two nights in a row."
+                                } else {
+                                    "${doctor.name} may protect any living player tonight, including themselves (cannot self-save two nights in a row). Stops a single hit; Overkills (2+ hits) puncture protection."
+                                }
+                                NarratorCueBanner(
+                                    label = "ACTING DOCTOR: ${doctor.name.uppercase()}",
+                                    detail = cooldownNote,
+                                    accentColor = if (doctor.selfSavedLastNight) OxbloodText else AgedBrass
+                                )
+                            }
+
+                            items(doctorTargets, key = { it.id }, contentType = { "night_target_row" }) { player ->
+                                val isSelected = currentDoctorChoice == player.id
+                                val isSelf = player.id == doctor.id
+                                val shieldsOnTarget = doctorShieldCounts[player.id] ?: 0
+                                val otherShieldHint = when {
+                                    isSelf -> "SELF-SAVE (TRIGGERS NEXT-NIGHT COOLDOWN)"
+                                    shieldsOnTarget >= 1 && !isSelected -> "ALREADY PROTECTED BY ANOTHER DOCTOR"
+                                    else -> null
+                                }
+                                TargetSelectionRow(
+                                    player = player,
+                                    selected = isSelected,
+                                    selectedColor = VerdigrisInk,
+                                    selectedFill = VerdigrisWash,
+                                    selectedStamp = if (isSelf) "SELF-SAVE" else "PROTECTED",
+                                    secondaryHint = otherShieldHint,
+                                    secondaryHintColor = if (isSelf) AgedBrass else VerdigrisInk,
+                                    onClick = { onSelectDoctorTarget(doctor.id, player.id) },
+                                    testTag = "doctor_target_${player.id}"
+                                )
+                            }
                         }
+
                         if (eliminatedPlayers.isNotEmpty()) {
-                            item(key = "eliminated_section_doctor") {
+                            item(key = "eliminated_section_doctor", contentType = "eliminated") {
                                 DimmedEliminatedRoster(eliminatedPlayers)
                             }
                         }
                     }
 
                     NightStep.DETECTIVE_WAKE -> {
-                        item(key = "script_detective") {
+                        item(key = "script_detective", contentType = "script") {
                             SpokenScriptCard(
-                                script = "Narrator says: 'Doctor sleep. Detective, open your eyes and point to someone to investigate.'",
+                                script = "Narrator says: 'Doctors sleep. Detective, open your eyes and point to someone to investigate.'",
                                 stepLabel = "STEP 04 · DETECTIVE CHECK",
                                 accentColor = AgedBrass
                             )
@@ -295,7 +423,7 @@ fun NightEngineScreen(
                             it.id == night.detectiveInvestigatedId
                         }
                         if (investigated != null) {
-                            item(key = "detective_result_banner") {
+                            item(key = "detective_result_banner", contentType = "detective_result") {
                                 DetectiveResultBanner(target = investigated)
                             }
                         }
@@ -311,22 +439,22 @@ fun NightEngineScreen(
                             )
                         }
                         if (eliminatedPlayers.isNotEmpty()) {
-                            item(key = "eliminated_section_detective") {
+                            item(key = "eliminated_section_detective", contentType = "eliminated") {
                                 DimmedEliminatedRoster(eliminatedPlayers)
                             }
                         }
                     }
 
                     NightStep.VIGILANTE_WAKE -> {
-                        item(key = "script_vigilante") {
+                        item(key = "script_vigilante", contentType = "script") {
                             SpokenScriptCard(
                                 script = "Narrator says: 'Detective sleep. Vigilante, open your eyes silently. Signal if you choose to use your single bullet tonight.'",
                                 stepLabel = "STEP 05 · VIGILANTE SHOT",
                                 accentColor = OxbloodText
                             )
                         }
-                        item(key = "vigilante_toggle_card") {
-                            val vigilanteNames = state.livingPlayers
+                        item(key = "vigilante_toggle_card", contentType = "vigilante_toggle") {
+                            val vigilanteNames = livingPlayers
                                 .filter { it.role == Role.VIGILANTE }
                                 .joinToString(", ") { it.name }
                             val haptic = LocalHapticFeedback.current
@@ -395,12 +523,12 @@ fun NightEngineScreen(
                                 )
                             }
                             if (eliminatedPlayers.isNotEmpty()) {
-                                item(key = "eliminated_section_vigilante") {
+                                item(key = "eliminated_section_vigilante", contentType = "eliminated") {
                                     DimmedEliminatedRoster(eliminatedPlayers)
                                 }
                             }
                         } else {
-                            item(key = "vigilante_hold_note") {
+                            item(key = "vigilante_hold_note", contentType = "vigilante_hold") {
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = DarkLinen,
@@ -420,14 +548,14 @@ fun NightEngineScreen(
 
                     NightStep.RESOLUTION -> {
                         val summary = night.resolutionSummary
-                        item(key = "resolution_header") {
+                        item(key = "resolution_header", contentType = "script") {
                             SpokenScriptCard(
                                 script = "Narrator says: 'Everyone keep your eyes closed for a moment while night events settle.'",
                                 stepLabel = "STEP 06 · NIGHT RESOLUTION",
                                 accentColor = AgedBrass
                             )
                         }
-                        item(key = "resolution_dossier") {
+                        item(key = "resolution_dossier", contentType = "resolution_log") {
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
                                 color = SootSurface,
@@ -441,57 +569,110 @@ fun NightEngineScreen(
                                         color = AgedBrass
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    if (summary == null || summary.eliminatedNames.isEmpty()) {
+                                    if (summary == null || summary.casualties.isEmpty()) {
                                         Text(
-                                            text = "No one was eliminated.",
+                                            text = "No casualties tonight.",
                                             style = MaterialTheme.typography.headlineSmall,
                                             color = VerdigrisInk
                                         )
                                         if (summary?.savedByDoctor == true) {
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(
-                                                text = "The Doctor successfully protected the targeted player tonight.",
+                                                text = "Doctor intercepted single hit on: ${summary.savedPlayerNames.joinToString(", ")}.",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = WarmBrassMuted
                                             )
                                         }
                                     } else {
                                         Text(
-                                            text = "Eliminated Tonight:",
+                                            text = "Simultaneous Dawn Casualties:",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = WarmBrassMuted
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
-                                        summary.eliminatedNames.forEach { name ->
-                                            Row(
+                                        summary.casualties.forEach { casualty ->
+                                            val isOverkill = casualty.cause == DeathCause.OVERKILL
+                                            val isGuilt = casualty.cause == DeathCause.VIGILANTE_GUILT
+                                            Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                    .padding(vertical = 4.dp)
                                             ) {
-                                                Text(
-                                                    text = name,
-                                                    style = MaterialTheme.typography.headlineSmall,
-                                                    color = OxbloodText
-                                                )
-                                                StampBadge(
-                                                    text = "ELIMINATED",
-                                                    borderColor = OxbloodBorder,
-                                                    textColor = OxbloodText,
-                                                    backgroundColor = OxbloodWash
-                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = casualty.playerName,
+                                                        style = MaterialTheme.typography.headlineSmall,
+                                                        color = if (isGuilt) AgedBrass else OxbloodText
+                                                    )
+                                                    StampBadge(
+                                                        text = if (isOverkill) {
+                                                            "MOB OVERKILL (${casualty.hitCount} HITS)"
+                                                        } else {
+                                                            casualty.cause.badgeLabel
+                                                        },
+                                                        borderColor = if (isOverkill || isGuilt) AgedBrass else OxbloodBorder,
+                                                        textColor = if (isOverkill || isGuilt) AgedBrass else OxbloodText,
+                                                        backgroundColor = if (isGuilt) AgedBrassWash else OxbloodWash
+                                                    )
+                                                }
+                                                if (casualty.puncturedProtection) {
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "Overkill punctured Doctor protection.",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = AgedBrass
+                                                    )
+                                                } else if (isGuilt) {
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "Shot an unprotected Town member and died of guilt at dawn.",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = AgedBrass
+                                                    )
+                                                }
                                             }
                                         }
                                         if (summary.savedByDoctor) {
-                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Spacer(modifier = Modifier.height(8.dp))
                                             Text(
-                                                text = "Note: One other attack was blocked by the Doctor.",
+                                                text = "Intercepted by Doctor: ${summary.savedPlayerNames.joinToString(", ")}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = VerdigrisInk
                                             )
                                         }
                                     }
+
+                                    if (summary != null && summary.bulletins.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        HorizontalDivider(thickness = 1.dp, color = AgedBrassDeep)
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = "PUBLIC MORNING REPORT PREVIEW",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AgedBrass
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        summary.bulletins.forEach { bulletin ->
+                                            val lineColor = when (bulletin.category) {
+                                                BulletinCategory.OVERKILL,
+                                                BulletinCategory.REGULAR_HIT -> OxbloodText
+                                                BulletinCategory.VIGILANTE_GUILT -> AgedBrass
+                                                BulletinCategory.SUCCESSFUL_SAVE,
+                                                BulletinCategory.SILENT_NIGHT -> WarmBrassMuted
+                                            }
+                                            Text(
+                                                text = bulletin.headline,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = lineColor,
+                                                modifier = Modifier.padding(vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+
                                     if (summary?.vigilanteFiredThisNight == true) {
                                         Spacer(modifier = Modifier.height(10.dp))
                                         HorizontalDivider(thickness = 1.dp, color = AgedBrassDeep)
@@ -503,6 +684,84 @@ fun NightEngineScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiActorSwitcher(
+    header: String,
+    actors: List<ActivePlayer>,
+    selectedIndex: Int,
+    completedActorIds: Set<String>,
+    accentColor: Color,
+    accentFill: Color,
+    onSelectIndex: (Int) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = DarkLinen,
+        border = BorderStroke(1.dp, AgedBrassDeep),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = header,
+                style = MaterialTheme.typography.labelSmall,
+                color = accentColor
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                actors.forEachIndexed { index, actor ->
+                    val isSelected = index == selectedIndex
+                    val hasPicked = actor.id in completedActorIds
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectIndex(index)
+                        },
+                        shape = RoundedCornerShape(4.dp),
+                        color = if (isSelected) accentFill else SootSurface,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = when {
+                                isSelected -> accentColor
+                                hasPicked -> AgedBrass
+                                else -> AgedBrassDeep
+                            }
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("night_actor_tab_$index")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${index + 1}. ${actor.name}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) ParchmentCream else WarmBrassMuted
+                            )
+                            if (hasPicked) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = "Action recorded",
+                                    tint = AgedBrass,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
@@ -562,6 +821,8 @@ private fun NightScheduleBriefing(
     activePlayers: List<ActivePlayer>,
     vigilanteBulletUsed: Boolean
 ) {
+    val mafiaCount = SyndicateGameEngine.livingMafiaActors(activePlayers).size
+    val doctorCount = SyndicateGameEngine.livingDoctorActors(activePlayers).size
     val hasDoctor = SyndicateGameEngine.hasLivingDoctor(activePlayers)
     val hasDetective = SyndicateGameEngine.hasLivingDetective(activePlayers)
     val hasVigilante = SyndicateGameEngine.hasActiveVigilante(activePlayers, vigilanteBulletUsed)
@@ -579,9 +840,28 @@ private fun NightScheduleBriefing(
                 color = AgedBrass
             )
             Spacer(modifier = Modifier.height(10.dp))
-            ScheduleItem("01", "Mafia & Godfather", true, "Active")
-            ScheduleItem("02", "Doctor", hasDoctor, if (hasDoctor) "Active" else "Skipped (Eliminated / Not in Play)")
-            ScheduleItem("03", "Detective", hasDetective, if (hasDetective) "Active" else "Skipped (Eliminated / Not in Play)")
+            ScheduleItem(
+                "01",
+                "Mafia & Godfather",
+                mafiaCount > 0,
+                if (mafiaCount == 1) "1 Independent Hit" else "$mafiaCount Independent Hits"
+            )
+            ScheduleItem(
+                "02",
+                if (doctorCount > 1) "Doctors" else "Doctor",
+                hasDoctor,
+                when {
+                    !hasDoctor -> "Skipped (Eliminated / Not in Play)"
+                    doctorCount == 1 -> "1 Protection"
+                    else -> "$doctorCount Independent Protections"
+                }
+            )
+            ScheduleItem(
+                "03",
+                "Detective",
+                hasDetective,
+                if (hasDetective) "Active" else "Skipped (Eliminated / Not in Play)"
+            )
             ScheduleItem(
                 "04",
                 "Vigilante",
@@ -721,7 +1001,9 @@ private fun TargetSelectionRow(
     selectedFill: Color,
     selectedStamp: String,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    secondaryHint: String? = null,
+    secondaryHintColor: Color = AgedBrass
 ) {
     val haptic = LocalHapticFeedback.current
     Surface(
@@ -764,6 +1046,14 @@ private fun TargetSelectionRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = WarmBrassMuted
                 )
+                if (secondaryHint != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = secondaryHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = secondaryHintColor
+                    )
+                }
             }
             if (selected) {
                 StampBadge(

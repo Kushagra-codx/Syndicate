@@ -151,8 +151,10 @@ fun SyndicateAppRoot(
                 NightEngineScreen(
                     state = state,
                     onAdvanceFromNightfall = viewModel::advanceFromNightfall,
+                    onSelectMafiaActorIndex = viewModel::selectMafiaActorIndex,
                     onSelectMafiaTarget = viewModel::selectMafiaTarget,
                     onConfirmMafiaStep = viewModel::confirmMafiaStep,
+                    onSelectDoctorActorIndex = viewModel::selectDoctorActorIndex,
                     onSelectDoctorTarget = viewModel::selectDoctorTarget,
                     onConfirmDoctorStep = viewModel::confirmDoctorStep,
                     onSelectDetectiveTarget = viewModel::selectDetectiveTarget,

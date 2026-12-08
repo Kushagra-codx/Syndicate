@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.DeathCause
+import com.example.model.NightCasualty
 import com.example.model.SyndicateUiState
 import com.example.ui.components.DossierOutlinedButton
 import com.example.ui.components.DossierPrimaryButton
@@ -63,7 +65,6 @@ import com.example.ui.theme.OxbloodWash
 import com.example.ui.theme.ParchmentCream
 import com.example.ui.theme.RecessedCharcoal
 import com.example.ui.theme.SootSurface
-import com.example.ui.theme.VerdigrisInk
 import com.example.ui.theme.WarmBrassMuted
 import kotlinx.coroutines.delay
 
@@ -180,43 +181,13 @@ fun DayPhaseScreen(
                     )
                 }
 
-                // Morning Outcome Card
-                item(key = "morning_outcome") {
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = if (day.morningDeaths.isEmpty()) SootSurface else OxbloodWash,
-                        border = BorderStroke(
-                            1.dp,
-                            if (day.morningDeaths.isEmpty()) AgedBrassDeep else OxbloodCrimson
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "OVERNIGHT BULLETIN",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (day.morningDeaths.isEmpty()) VerdigrisInk else OxbloodText
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            if (day.morningDeaths.isEmpty()) {
-                                Text(
-                                    text = "The night was quiet. No one died.",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = ParchmentCream
-                                )
-                            } else {
-                                Text(
-                                    text = if (day.morningDeaths.size == 1) {
-                                        "${day.morningDeaths.first()} was eliminated during the night."
-                                    } else {
-                                        "${day.morningDeaths.joinToString(" and ")} were eliminated during the night."
-                                    },
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = OxbloodText
-                                )
-                            }
-                        }
-                    }
+                // 1950s Noir Morning Report Casualty List
+                item(key = "morning_newspaper", contentType = "morning_newspaper") {
+                    MorningNewspaperCard(
+                        dayNumber = day.dayNumber,
+                        caseNumber = state.caseNumber,
+                        casualties = day.morningCasualties
+                    )
                 }
 
                 // Antique Brass Discussion Timer Card
@@ -478,6 +449,93 @@ private fun DiscussionTimerCard(
                         style = MaterialTheme.typography.labelLarge,
                         color = WarmBrassMuted
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MorningNewspaperCard(
+    dayNumber: Int,
+    caseNumber: Int,
+    casualties: List<NightCasualty>
+) {
+    val deduplicatedCasualties = remember(casualties) {
+        casualties.distinctBy { it.playerId }
+    }
+    val hasCasualties = deduplicatedCasualties.isNotEmpty()
+
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = SootSurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasCasualties) OxbloodCrimson else AgedBrass
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("morning_newspaper_card")
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "THE SYNDICATE CHRONICLE",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AgedBrass
+                )
+                Text(
+                    text = "CASE $caseNumber · DAY $dayNumber",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WarmBrassMuted
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(thickness = 1.dp, color = AgedBrassDeep)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (!hasCasualties) {
+                Text(
+                    text = "No one died last night.",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ParchmentCream
+                )
+            } else {
+                deduplicatedCasualties.forEachIndexed { index, casualty ->
+                    val (badgeBorder, badgeText, badgeFill) = when (casualty.cause) {
+                        DeathCause.STANDARD_HIT,
+                        DeathCause.OVERKILL -> Triple(OxbloodBorder, OxbloodText, OxbloodWash)
+                        DeathCause.VIGILANTE_KILL -> Triple(AgedBrass, AgedBrass, OxbloodWash)
+                        DeathCause.VIGILANTE_GUILT -> Triple(AgedBrass, AgedBrass, AgedBrassWash)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StampBadge(
+                            text = casualty.cause.morningReportTag,
+                            borderColor = badgeBorder,
+                            textColor = badgeText,
+                            backgroundColor = badgeFill
+                        )
+                        Text(
+                            text = "— ${casualty.playerName}",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = ParchmentCream
+                        )
+                    }
+
+                    if (index < deduplicatedCasualties.lastIndex) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(thickness = 1.dp, color = AgedBrassDeep.copy(alpha = 0.5f))
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
                 }
             }
         }

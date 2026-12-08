@@ -637,7 +637,7 @@ fun SetupScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "• Mafia team must remain strictly less than half of active players.\n• Doctor cannot self-save, but may protect other players on consecutive nights.\n• Silent table mode: haptic feedback only, no audio cues.",
+                                text = "• Symmetric scaling: 5–7 active (1 Mafia / 1 Doc), 8–11 (2 Mafia / 2 Docs), 12+ (3 Mafia / 3 Docs); Civilians always hold a majority.\n• Independent night turns: 2+ Mafia hits on one target trigger an Overkill that punctures Doctor protection.\n• Doctors may self-save, but never two nights in a row. Silent table mode: haptic feedback only.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = WarmBrassMuted
                             )

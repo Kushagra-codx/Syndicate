@@ -19,24 +19,24 @@ enum class Role(
     MAFIA(
         title = "Mafia",
         team = Team.MAFIA,
-        shortObjective = "Eliminate one suspect each night until the Syndicate equals or outnumbers the city.",
-        guideDescription = "Wakes each night with fellow Syndicate members to choose one target for elimination.",
+        shortObjective = "Each living Mafia member selects an individual target at night. Two hits on one target trigger an Overkill.",
+        guideDescription = "Each living Syndicate operative acts independently at night to pick a target. Two or more hits on the same victim cause a Mob Overkill that punctures Doctor protection.",
         registersAsMafia = true,
         isSpecialConfigurable = true
     ),
     GODFATHER(
         title = "Godfather",
         team = Team.MAFIA,
-        shortObjective = "Command the Syndicate from the shadows; Detective checks read you as Innocent.",
-        guideDescription = "Wakes with the Mafia each night to choose a target, but registers as Innocent when investigated by the Detective.",
+        shortObjective = "Strike independently with the Syndicate at night while reading as Innocent to the Detective.",
+        guideDescription = "Acts as a Syndicate hitman at night (counting toward Overkills), but registers as Innocent when investigated by the Detective.",
         registersAsMafia = false,
         isSpecialConfigurable = true
     ),
     DOCTOR(
         title = "Doctor",
         team = Team.TOWN,
-        shortObjective = "Protect one other living player each night from elimination—you cannot save yourself.",
-        guideDescription = "Wakes each night to shield one other player from Mafia or Vigilante elimination. Cannot self-save, but may protect the same other player on consecutive nights.",
+        shortObjective = "Protect one living player each night from a single hit. Self-save allowed, but never two nights in a row.",
+        guideDescription = "Each living Doctor protects one living player at night, stopping a single hit. Doctors may self-save, but cannot self-save on consecutive nights. Medical protection cannot stop a Mob Overkill (2+ hits).",
         registersAsMafia = false,
         isSpecialConfigurable = true
     ),
@@ -51,8 +51,8 @@ enum class Role(
     VIGILANTE(
         title = "Vigilante",
         team = Team.TOWN,
-        shortObjective = "Hold one single bullet for the entire case to execute a suspect under cover of night.",
-        guideDescription = "May choose to fire once during the entire game at night. The shot eliminates the target unless protected by the Doctor.",
+        shortObjective = "Hold one bullet for the entire case. Shooting an unprotected Town member costs your own life at dawn.",
+        guideDescription = "May fire once during the entire game at night. Blocked if a Doctor protects the target. If your shot kills a Town member, you also die at dawn from guilt. Shooting Mafia or the Jester leaves you alive.",
         registersAsMafia = false,
         isSpecialConfigurable = true
     ),
@@ -60,7 +60,7 @@ enum class Role(
         title = "Jester",
         team = Team.NEUTRAL,
         shortObjective = "Provoke the town into voting you out during the Day phase to win immediately.",
-        guideDescription = "Acts alone. If voted out during the Day vote, the game ends immediately and the Jester claims sole victory.",
+        guideDescription = "Acts alone. Wins immediately ONLY if eliminated by the Day phase vote. If killed by Mafia or Vigilante at night, you are eliminated normally and the match continues.",
         registersAsMafia = false,
         isSpecialConfigurable = true
     ),
@@ -96,6 +96,7 @@ data class RoleAllocation(
     val jester: Int = 0
 ) {
     val totalMafiaTeam: Int get() = mafia + godfather
+    val totalNonTownRoles: Int get() = mafia + godfather + jester
     val totalSpecialRoles: Int get() = mafia + godfather + doctor + detective + vigilante + jester
 
     fun countFor(role: Role): Int = when (role) {
@@ -129,7 +130,8 @@ data class ActivePlayer(
     val role: Role,
     val isAlive: Boolean = true,
     val eliminationRecord: String? = null,
-    val hasViewedCard: Boolean = false
+    val hasViewedCard: Boolean = false,
+    val selfSavedLastNight: Boolean = false
 )
 
 enum class NightStep {
@@ -141,21 +143,66 @@ enum class NightStep {
     RESOLUTION
 }
 
+enum class DeathCause(
+    val badgeLabel: String,
+    val morningReportTag: String
+) {
+    STANDARD_HIT("STANDARD HIT", "ELIMINATED"),
+    OVERKILL("MOB OVERKILL", "ELIMINATED"),
+    VIGILANTE_KILL("KILLED BY VIGILANTE", "KILLED BY VIGILANTE"),
+    VIGILANTE_GUILT("VIGILANTE GUILT", "GUILT")
+}
+
+@Immutable
+data class NightCasualty(
+    val playerId: String,
+    val playerName: String,
+    val hitCount: Int,
+    val cause: DeathCause,
+    val puncturedProtection: Boolean = false
+)
+
+enum class BulletinCategory(val tag: String) {
+    OVERKILL("MOB OVERKILL"),
+    REGULAR_HIT("HOMICIDE"),
+    VIGILANTE_GUILT("VIGILANTE GUILT"),
+    SUCCESSFUL_SAVE("DOCTOR SAVE"),
+    SILENT_NIGHT("SILENT NIGHT")
+}
+
+@Immutable
+data class MorningBulletinItem(
+    val category: BulletinCategory,
+    val headline: String,
+    val targetPlayerId: String? = null,
+    val targetPlayerName: String? = null
+)
+
 @Immutable
 data class NightResolutionSummary(
     val nightNumber: Int,
-    val eliminatedPlayerIds: List<String>,
-    val eliminatedNames: List<String>,
-    val savedByDoctor: Boolean,
-    val vigilanteFiredThisNight: Boolean
-)
+    val casualties: List<NightCasualty> = emptyList(),
+    val savedPlayerIds: List<String> = emptyList(),
+    val savedPlayerNames: List<String> = emptyList(),
+    val hitCountsByTarget: Map<String, Int> = emptyMap(),
+    val protectedTargetIds: Set<String> = emptySet(),
+    val bulletins: List<MorningBulletinItem> = emptyList(),
+    val vigilanteFiredThisNight: Boolean = false
+) {
+    val eliminatedPlayerIds: List<String> get() = casualties.map { it.playerId }
+    val eliminatedNames: List<String> get() = casualties.map { it.playerName }
+    val savedByDoctor: Boolean get() = savedPlayerIds.isNotEmpty()
+    val hasOverkill: Boolean get() = casualties.any { it.cause == DeathCause.OVERKILL }
+}
 
 @Immutable
 data class NightTurnState(
     val nightNumber: Int = 1,
     val step: NightStep = NightStep.NIGHTFALL,
-    val mafiaTargetId: String? = null,
-    val doctorSaveId: String? = null,
+    val mafiaTargetsByActor: Map<String, String> = emptyMap(),
+    val currentMafiaActorIndex: Int = 0,
+    val doctorProtectionsByActor: Map<String, String> = emptyMap(),
+    val currentDoctorActorIndex: Int = 0,
     val detectiveInvestigatedId: String? = null,
     val vigilanteFiresTonight: Boolean = false,
     val vigilanteTargetId: String? = null,
@@ -166,6 +213,8 @@ data class NightTurnState(
 data class DayPhaseState(
     val dayNumber: Int = 1,
     val morningDeaths: List<String> = emptyList(),
+    val morningCasualties: List<NightCasualty> = emptyList(),
+    val morningBulletins: List<MorningBulletinItem> = emptyList(),
     val savedFromDeath: Boolean = false,
     val remainingSeconds: Int = DEFAULT_DISCUSSION_SECONDS,
     val isTimerRunning: Boolean = false,
@@ -195,7 +244,7 @@ enum class WinningFaction(
     MAFIA(
         headline = "Mafia Wins!",
         stamp = "CITY CAPTURED",
-        summary = "The Syndicate now equals or outnumbers the remaining citizens and seizes control."
+        summary = "The Syndicate now equals or outnumbers the remaining Town members and seizes control."
     )
 }
 
@@ -250,6 +299,9 @@ data class SyndicateUiState(
     val citizenCount: Int
         get() = (activePlayerCount - roleAllocation.totalSpecialRoles).coerceAtLeast(0)
 
+    val townTeamCount: Int
+        get() = (activePlayerCount - roleAllocation.totalNonTownRoles).coerceAtLeast(0)
+
     val validationError: String?
         get() = when {
             roster.size < 4 -> "Add at least 4 players (1 Narrator + 3 Active)."
@@ -259,6 +311,8 @@ data class SyndicateUiState(
                 "Include at least 1 Mafia or Godfather."
             roleAllocation.totalMafiaTeam * 2 >= activePlayerCount ->
                 "Mafia team (${roleAllocation.totalMafiaTeam}) must be less than half of active players ($activePlayerCount)."
+            townTeamCount * 2 <= activePlayerCount ->
+                "Civilians/Town ($townTeamCount) must hold a numerical majority of active players ($activePlayerCount)."
             else -> null
         }
 

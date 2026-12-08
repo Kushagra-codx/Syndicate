@@ -1,6 +1,11 @@
 package com.example.engine
 
+import androidx.compose.runtime.Immutable
 import com.example.model.ActivePlayer
+import com.example.model.BulletinCategory
+import com.example.model.DeathCause
+import com.example.model.MorningBulletinItem
+import com.example.model.NightCasualty
 import com.example.model.NightResolutionSummary
 import com.example.model.NightStep
 import com.example.model.NightTurnState
@@ -13,17 +18,18 @@ import com.example.model.WinningFaction
 import java.security.SecureRandom
 import kotlin.random.Random
 
+@Immutable
 data class DealOutcome(
     val narrator: RosterPlayer,
     val wasAutoAssigned: Boolean,
     val activePlayers: List<ActivePlayer>
 )
 
+@Immutable
 data class NightResolutionOutcome(
     val updatedPlayers: List<ActivePlayer>,
     val summary: NightResolutionSummary,
-    val vigilanteBulletUsed: Boolean,
-    val winningFaction: WinningFaction?
+    val vigilanteBulletUsed: Boolean
 )
 
 object SyndicateGameEngine {
@@ -39,44 +45,40 @@ object SyndicateGameEngine {
         if (activePlayerCount <= 0) return false
         if (allocation.totalSpecialRoles + 1 > activePlayerCount) return false
 
-        if (role.team == Team.MAFIA) {
-            val nextMafiaTeam = allocation.totalMafiaTeam + 1
-            if (nextMafiaTeam * 2 >= activePlayerCount) return false
+        val nextAllocation = allocation.withCount(role, allocation.countFor(role) + 1)
+        if (role.team == Team.MAFIA && nextAllocation.totalMafiaTeam * 2 >= activePlayerCount) {
+            return false
+        }
+        // Ensure Town/Civilians always hold a strict numerical majority at setup
+        val nextTownCount = activePlayerCount - nextAllocation.totalNonTownRoles
+        if (nextTownCount * 2 <= activePlayerCount) {
+            return false
         }
         return true
     }
 
     /**
-     * Play-tested mathematically balanced preset table based on active players
-     * (total roster minus dedicated or auto-assigned narrator).
+     * Symmetric dynamic role distribution scaled to active player count:
+     * - 5 to 7 Players: 1 Mafia, 1 Doctor, 1 Detective, remainder Civilians.
+     * - 8 to 11 Players: 2 Mafia, 2 Doctors, 1 Detective, remainder Civilians.
+     * - 12+ Players: 3 Mafia, 3 Doctors, 1 Detective, remainder Civilians.
+     * (3 to 4 Players: 1 Mafia, 1 Doctor, remainder Civilians to preserve strict majority.)
      */
     fun recommendBestSetup(activePlayerCount: Int): RecommendedPreset? {
         if (activePlayerCount < 3) return null
 
         val allocation = when {
-            activePlayerCount == 3 -> RoleAllocation(
+            activePlayerCount <= 4 -> RoleAllocation(
                 mafia = 1, godfather = 0, doctor = 1, detective = 0, vigilante = 0, jester = 0
             )
-            activePlayerCount == 4 -> RoleAllocation(
-                mafia = 1, godfather = 0, doctor = 1, detective = 0, vigilante = 0, jester = 0
-            )
-            activePlayerCount == 5 -> RoleAllocation(
+            activePlayerCount <= 7 -> RoleAllocation(
                 mafia = 1, godfather = 0, doctor = 1, detective = 1, vigilante = 0, jester = 0
             )
-            activePlayerCount == 6 -> RoleAllocation(
-                mafia = 1, godfather = 0, doctor = 1, detective = 1, vigilante = 1, jester = 0
-            )
-            activePlayerCount == 7 -> RoleAllocation(
-                mafia = 1, godfather = 1, doctor = 1, detective = 1, vigilante = 0, jester = 0
-            )
-            activePlayerCount == 8 -> RoleAllocation(
-                mafia = 1, godfather = 1, doctor = 1, detective = 1, vigilante = 0, jester = 1
-            )
-            activePlayerCount == 9 -> RoleAllocation(
-                mafia = 2, godfather = 1, doctor = 1, detective = 1, vigilante = 1, jester = 0
+            activePlayerCount <= 11 -> RoleAllocation(
+                mafia = 2, godfather = 0, doctor = 2, detective = 1, vigilante = 0, jester = 0
             )
             else -> RoleAllocation(
-                mafia = 2, godfather = 1, doctor = 1, detective = 1, vigilante = 1, jester = 1
+                mafia = 3, godfather = 0, doctor = 3, detective = 1, vigilante = 0, jester = 0
             )
         }
 
@@ -84,9 +86,11 @@ object SyndicateGameEngine {
         val summaryParts = buildList {
             if (allocation.mafia > 0) add("${allocation.mafia} Mafia")
             if (allocation.godfather > 0) add("${allocation.godfather} Godfather")
-            if (allocation.doctor > 0) add("${allocation.doctor} Doc")
-            if (allocation.detective > 0) add("${allocation.detective} Det")
-            if (allocation.vigilante > 0) add("${allocation.vigilante} Vig")
+            if (allocation.doctor > 0) {
+                add(if (allocation.doctor == 1) "1 Doctor" else "${allocation.doctor} Doctors")
+            }
+            if (allocation.detective > 0) add("${allocation.detective} Detective")
+            if (allocation.vigilante > 0) add("${allocation.vigilante} Vigilante")
             if (allocation.jester > 0) add("${allocation.jester} Jester")
             if (citizens > 0) add(if (citizens == 1) "1 Citizen" else "$citizens Citizens")
         }
@@ -102,14 +106,13 @@ object SyndicateGameEngine {
             activePlayerCount = activePlayerCount,
             allocation = allocation,
             citizenCount = citizens,
-            summary = "$activePlayerCount Players: ${summaryParts.joinToString(", ")}",
+            summary = "$activePlayerCount Active Players: ${summaryParts.joinToString(", ")}",
             highlightedRoles = highlighted
         )
     }
 
     /**
      * Unbiased modern Fisher-Yates (Durstenfeld) shuffle.
-     * Iterates i from lastIndex down to 1, swapping index i with a uniform random index in [0..i].
      */
     fun <T> fisherYatesShuffle(
         items: List<T>,
@@ -139,7 +142,6 @@ object SyndicateGameEngine {
             { bound -> secureRandom.nextInt(bound) }
         }
 
-        // Safeguard: Exclude Fixed Narrator (or randomly drawn Narrator) BEFORE role distribution
         val fixed = fixedNarratorId?.let { id -> roster.firstOrNull { it.id == id } }
         val (narrator, autoAssigned) = if (fixed != null) {
             fixed to false
@@ -170,7 +172,8 @@ object SyndicateGameEngine {
                 role = shuffledRoles[index],
                 isAlive = true,
                 eliminationRecord = null,
-                hasViewedCard = false
+                hasViewedCard = false,
+                selfSavedLastNight = false
             )
         }
 
@@ -181,19 +184,27 @@ object SyndicateGameEngine {
         )
     }
 
-    fun eligibleMafiaTargets(players: List<ActivePlayer>): List<ActivePlayer> {
-        return players.filter { it.isAlive && it.role.team != Team.MAFIA }
-    }
+    fun livingMafiaActors(players: List<ActivePlayer>): List<ActivePlayer> =
+        players.filter { it.isAlive && it.role.team == Team.MAFIA }
+
+    fun livingDoctorActors(players: List<ActivePlayer>): List<ActivePlayer> =
+        players.filter { it.isAlive && it.role == Role.DOCTOR }
+
+    fun eligibleMafiaTargets(players: List<ActivePlayer>): List<ActivePlayer> =
+        players.filter { it.isAlive && it.role.team != Team.MAFIA }
 
     /**
-     * Doctor house rule: Cannot self-save, can protect other living players repeatedly.
+     * Multi-Doctor targeting rule:
+     * Doctors can protect any living player—including themselves—except a Doctor
+     * cannot protect themselves two nights in a row.
      */
-    fun eligibleDoctorTargets(players: List<ActivePlayer>): List<ActivePlayer> {
+    fun eligibleDoctorTargetsForActor(
+        players: List<ActivePlayer>,
+        actingDoctor: ActivePlayer
+    ): List<ActivePlayer> {
         val living = players.filter { it.isAlive }
-        val livingDoctors = living.filter { it.role == Role.DOCTOR }
-        return if (livingDoctors.size == 1) {
-            val soleDoctorId = livingDoctors.first().id
-            living.filterNot { it.id == soleDoctorId }
+        return if (actingDoctor.selfSavedLastNight) {
+            living.filterNot { it.id == actingDoctor.id }
         } else {
             living
         }
@@ -221,9 +232,13 @@ object SyndicateGameEngine {
         }
     }
 
+    fun hasLivingMafia(players: List<ActivePlayer>): Boolean =
+        livingMafiaActors(players).isNotEmpty() && eligibleMafiaTargets(players).isNotEmpty()
+
     fun hasLivingDoctor(players: List<ActivePlayer>): Boolean =
-        players.any { it.isAlive && it.role == Role.DOCTOR } &&
-            eligibleDoctorTargets(players).isNotEmpty()
+        livingDoctorActors(players).any { actor ->
+            eligibleDoctorTargetsForActor(players, actor).isNotEmpty()
+        }
 
     fun hasLivingDetective(players: List<ActivePlayer>): Boolean =
         players.any { it.isAlive && it.role == Role.DETECTIVE } &&
@@ -268,7 +283,7 @@ object SyndicateGameEngine {
 
         for (candidate in orderedAfter) {
             when (candidate) {
-                NightStep.MAFIA_WAKE -> if (eligibleMafiaTargets(players).isNotEmpty()) return candidate
+                NightStep.MAFIA_WAKE -> if (hasLivingMafia(players)) return candidate
                 NightStep.DOCTOR_WAKE -> if (hasLivingDoctor(players)) return candidate
                 NightStep.DETECTIVE_WAKE -> if (hasLivingDetective(players)) return candidate
                 NightStep.VIGILANTE_WAKE -> if (hasActiveVigilante(players, vigilanteBulletUsed)) return candidate
@@ -284,93 +299,230 @@ object SyndicateGameEngine {
      */
     fun registersAsMafia(target: ActivePlayer): Boolean = target.role.registersAsMafia
 
+    /**
+     * Mathematical Night Resolution Engine:
+     * a. Tally incoming Mafia hits per target (`hitCount`).
+     * b. Collect all valid Doctor protections into `protectedSet`.
+     * c. Overkill (hitCount >= 2) punctures medical protection; single hit + unprotected dies;
+     *    single hit + protected is intercepted by the Doctor.
+     * d. Eliminate casualties simultaneously at dawn, update Doctor self-save cooldowns,
+     *    and build 1950s noir Morning Newspaper headlines.
+     */
     fun resolveNight(
         players: List<ActivePlayer>,
         nightState: NightTurnState,
         vigilanteBulletUsed: Boolean
     ): NightResolutionOutcome {
-        val doctorSaveId = nightState.doctorSaveId
-        val mafiaTargetId = nightState.mafiaTargetId
+        val livingById = players.filter { it.isAlive }.associateBy { it.id }
+
+        // a. Tally all incoming Mafia hits per living target
+        val mafiaHitCounts = linkedMapOf<String, Int>()
+        val livingMafiaIds = livingMafiaActors(players).map { it.id }.toSet()
+        nightState.mafiaTargetsByActor.forEach { (actorId, targetId) ->
+            if (actorId in livingMafiaIds && targetId in livingById) {
+                mafiaHitCounts[targetId] = (mafiaHitCounts[targetId] ?: 0) + 1
+            }
+        }
+
+        // b. Collect all valid protected targets into protectedSet (enforcing Doctor self-save cooldown)
+        val validDoctorProtections = mutableMapOf<String, String>()
+        val protectedSet = mutableSetOf<String>()
+        livingDoctorActors(players).forEach { doctor ->
+            val targetId = nightState.doctorProtectionsByActor[doctor.id]
+            if (targetId != null && targetId in livingById) {
+                val illegalConsecutiveSelfSave = doctor.selfSavedLastNight && targetId == doctor.id
+                if (!illegalConsecutiveSelfSave) {
+                    validDoctorProtections[doctor.id] = targetId
+                    protectedSet.add(targetId)
+                }
+            }
+        }
+
+        // Optional Vigilante shot tracked strictly separately from Mafia hits
+        val actingVigilante = players.firstOrNull { it.isAlive && it.role == Role.VIGILANTE }
         val vigilanteFired = !vigilanteBulletUsed &&
+            actingVigilante != null &&
             nightState.vigilanteFiresTonight &&
-            nightState.vigilanteTargetId != null
-        val vigilanteTargetId = if (vigilanteFired) nightState.vigilanteTargetId else null
+            nightState.vigilanteTargetId != null &&
+            nightState.vigilanteTargetId in livingById
+        val vigilanteTarget = if (vigilanteFired) livingById[nightState.vigilanteTargetId] else null
 
-        val savedIds = mutableSetOf<String>()
-        val eliminatedIds = linkedSetOf<String>()
+        // c. Resolve Mafia outcomes simultaneously across all living players
+        val casualtiesById = linkedMapOf<String, NightCasualty>()
+        val savedPlayerIds = linkedSetOf<String>()
 
-        if (mafiaTargetId != null) {
-            if (mafiaTargetId == doctorSaveId) {
-                savedIds.add(mafiaTargetId)
-            } else {
-                eliminatedIds.add(mafiaTargetId)
+        players.filter { it.isAlive }.forEach { player ->
+            val mafiaHits = mafiaHitCounts[player.id] ?: 0
+            val isProtected = player.id in protectedSet
+
+            when {
+                // Overkill Rule (hitCount >= 2): punctures medical protection even if protected by 1+ Doctors
+                mafiaHits >= 2 -> {
+                    casualtiesById[player.id] = NightCasualty(
+                        playerId = player.id,
+                        playerName = player.name,
+                        hitCount = mafiaHits,
+                        cause = DeathCause.OVERKILL,
+                        puncturedProtection = isProtected
+                    )
+                }
+                // Single Mafia hit
+                mafiaHits == 1 -> {
+                    if (isProtected) {
+                        savedPlayerIds.add(player.id)
+                    } else {
+                        casualtiesById[player.id] = NightCasualty(
+                            playerId = player.id,
+                            playerName = player.name,
+                            hitCount = 1,
+                            cause = DeathCause.STANDARD_HIT,
+                            puncturedProtection = false
+                        )
+                    }
+                }
             }
         }
 
-        if (vigilanteTargetId != null) {
-            if (vigilanteTargetId == doctorSaveId) {
-                savedIds.add(vigilanteTargetId)
+        // Separate Vigilante Resolution & Guilt Mechanic (never added to mafiaHits)
+        if (vigilanteFired && actingVigilante != null && vigilanteTarget != null) {
+            val targetProtectedByDoctor = vigilanteTarget.id in protectedSet
+            if (targetProtectedByDoctor) {
+                // Doctor blocks the Vigilante shot; both target (from this shot) and Vigilante survive
+                savedPlayerIds.add(vigilanteTarget.id)
             } else {
-                eliminatedIds.add(vigilanteTargetId)
+                // Target is not protected -> target dies (deduplicated: preserve Mafia casualty if already killed by Mafia)
+                if (vigilanteTarget.id !in casualtiesById) {
+                    casualtiesById[vigilanteTarget.id] = NightCasualty(
+                        playerId = vigilanteTarget.id,
+                        playerName = vigilanteTarget.name,
+                        hitCount = 1,
+                        cause = DeathCause.VIGILANTE_KILL,
+                        puncturedProtection = false
+                    )
+                }
+
+                // Immediately check dead target's faction:
+                // - Mafia (Mafia / Godfather): Vigilante survives
+                // - Jester (Neutral): Vigilante survives
+                // - Town (Citizen, Doctor, Detective, etc.): Vigilante ALSO dies immediately at dawn due to guilt
+                if (vigilanteTarget.role.team == Team.TOWN) {
+                    if (actingVigilante.id !in casualtiesById) {
+                        casualtiesById[actingVigilante.id] = NightCasualty(
+                            playerId = actingVigilante.id,
+                            playerName = actingVigilante.name,
+                            hitCount = 0,
+                            cause = DeathCause.VIGILANTE_GUILT,
+                            puncturedProtection = false
+                        )
+                    }
+                }
             }
         }
 
+        val casualties = casualtiesById.values.toList()
+
+        // d. Eliminate casualties simultaneously and update Doctor consecutive self-save state
         val updatedPlayers = players.map { player ->
-            if (player.isAlive && player.id in eliminatedIds) {
-                player.copy(
-                    isAlive = false,
-                    eliminationRecord = "Night ${nightState.nightNumber}"
-                )
-            } else {
-                player
+            val casualty = casualtiesById[player.id]
+            val selfSavedTonight = player.role == Role.DOCTOR &&
+                validDoctorProtections[player.id] == player.id
+
+            when {
+                player.isAlive && casualty != null -> {
+                    val causeTag = when (casualty.cause) {
+                        DeathCause.OVERKILL -> "Mob Overkill"
+                        DeathCause.STANDARD_HIT -> "Standard Hit"
+                        DeathCause.VIGILANTE_KILL -> "Killed by Vigilante"
+                        DeathCause.VIGILANTE_GUILT -> "Vigilante Guilt"
+                    }
+                    player.copy(
+                        isAlive = false,
+                        eliminationRecord = "Night ${nightState.nightNumber} · $causeTag",
+                        selfSavedLastNight = false
+                    )
+                }
+                player.isAlive && player.role == Role.DOCTOR -> {
+                    player.copy(selfSavedLastNight = selfSavedTonight)
+                }
+                else -> player
             }
         }
 
-        val eliminatedNames = updatedPlayers
-            .filter { it.id in eliminatedIds }
-            .map { it.name }
+        val savedPlayerNames = savedPlayerIds.mapNotNull { livingById[it]?.name }
+        val bulletins = generateMorningBulletins(casualties = casualties)
 
         val summary = NightResolutionSummary(
             nightNumber = nightState.nightNumber,
-            eliminatedPlayerIds = eliminatedIds.toList(),
-            eliminatedNames = eliminatedNames,
-            savedByDoctor = savedIds.isNotEmpty(),
+            casualties = casualties,
+            savedPlayerIds = savedPlayerIds.toList(),
+            savedPlayerNames = savedPlayerNames,
+            hitCountsByTarget = mafiaHitCounts.toMap(),
+            protectedTargetIds = protectedSet.toSet(),
+            bulletins = bulletins,
             vigilanteFiredThisNight = vigilanteFired
-        )
-
-        val winner = evaluateWinCondition(
-            players = updatedPlayers,
-            votedOutDuringDay = null
         )
 
         return NightResolutionOutcome(
             updatedPlayers = updatedPlayers,
             summary = summary,
-            vigilanteBulletUsed = vigilanteBulletUsed || vigilanteFired,
-            winningFaction = winner
+            vigilanteBulletUsed = vigilanteBulletUsed || vigilanteFired
         )
     }
 
+    /**
+     * Clean Morning Report casualty list (no flavor paragraphs and no Doctor Save announcements).
+     */
+    fun generateMorningBulletins(
+        casualties: List<NightCasualty>
+    ): List<MorningBulletinItem> {
+        if (casualties.isEmpty()) {
+            return listOf(
+                MorningBulletinItem(
+                    category = BulletinCategory.SILENT_NIGHT,
+                    headline = "No one died last night."
+                )
+            )
+        }
+
+        return casualties.map { casualty ->
+            val category = when (casualty.cause) {
+                DeathCause.OVERKILL -> BulletinCategory.OVERKILL
+                DeathCause.STANDARD_HIT,
+                DeathCause.VIGILANTE_KILL -> BulletinCategory.REGULAR_HIT
+                DeathCause.VIGILANTE_GUILT -> BulletinCategory.VIGILANTE_GUILT
+            }
+            MorningBulletinItem(
+                category = category,
+                headline = "${casualty.cause.morningReportTag} — ${casualty.playerName}",
+                targetPlayerId = casualty.playerId,
+                targetPlayerName = casualty.playerName
+            )
+        }
+    }
+
+    /**
+     * Parity & Win Condition Check:
+     * - Jester voted out during Day -> Jester Wins immediately.
+     * - Town Wins: All Mafia members (Mafia + Godfather) are eliminated.
+     * - Mafia Wins: Living Mafia members >= Living Town members (Mafia parity achieved).
+     */
     fun evaluateWinCondition(
         players: List<ActivePlayer>,
         votedOutDuringDay: ActivePlayer?
     ): WinningFaction? {
-        // 1. Jester voted out during Day -> immediate Jester victory
         if (votedOutDuringDay?.role == Role.JESTER) {
             return WinningFaction.JESTER
         }
 
         val living = players.filter { it.isAlive }
-        val livingMafiaTeam = living.count { it.role.team == Team.MAFIA }
-        val livingNonMafia = living.size - livingMafiaTeam
+        val livingMafiaCount = living.count { it.role.team == Team.MAFIA }
+        val livingTownCount = living.count { it.role.team == Team.TOWN }
 
-        // 2. 0 Mafia/Godfather alive -> Town Wins
-        if (livingMafiaTeam == 0) {
+        if (livingMafiaCount == 0) {
             return WinningFaction.TOWN
         }
 
-        // 3. Living Mafia-team >= Living Non-Mafia -> Mafia Wins
-        if (livingMafiaTeam >= livingNonMafia) {
+        if (livingMafiaCount >= livingTownCount) {
             return WinningFaction.MAFIA
         }
 

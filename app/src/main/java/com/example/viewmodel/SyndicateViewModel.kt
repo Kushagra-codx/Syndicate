@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.data.RosterStorage
 import com.example.engine.SyndicateGameEngine
+import com.example.model.ActivePlayer
 import com.example.model.DayPhaseState
 import com.example.model.GamePhase
 import com.example.model.NightStep
@@ -27,10 +28,27 @@ class SyndicateViewModel(
 
     private fun loadInitialState(): SyndicateUiState {
         val persisted = rosterStorage.loadSetup()
+        val activeCount = (persisted.roster.size - 1).coerceAtLeast(0)
+        val recommended = SyndicateGameEngine.recommendBestSetup(activeCount)
+        val initialAllocation = if (
+            recommended != null &&
+            (persisted.roleAllocation.totalSpecialRoles > activeCount ||
+                persisted.roleAllocation.totalMafiaTeam * 2 >= activeCount ||
+                (activeCount - persisted.roleAllocation.totalNonTownRoles) * 2 <= activeCount)
+        ) {
+            recommended.allocation
+        } else {
+            persisted.roleAllocation
+        }
         return SyndicateUiState(
             roster = persisted.roster,
             fixedNarratorId = persisted.fixedNarratorId,
-            roleAllocation = persisted.roleAllocation,
+            roleAllocation = initialAllocation,
+            appliedRecommendation = if (recommended != null && initialAllocation == recommended.allocation) {
+                recommended
+            } else {
+                null
+            },
             caseNumber = persisted.caseNumber
         )
     }
@@ -58,14 +76,22 @@ class SyndicateViewModel(
             name = trimmed
         )
         rosterStorage.saveRosterAndNarrator(updatedRoster, current.fixedNarratorId)
+
         val newActiveCount = (updatedRoster.size - 1).coerceAtLeast(0)
+        val scaledPreset = SyndicateGameEngine.recommendBestSetup(newActiveCount)
+        val nextAllocation = scaledPreset?.allocation ?: current.roleAllocation
+        if (scaledPreset != null) {
+            rosterStorage.saveRoleAllocation(nextAllocation)
+        }
+
         _uiState.update {
             it.copy(
                 roster = updatedRoster,
                 playerNameInput = "",
                 rosterInputError = null,
-                appliedRecommendation = null,
-                showRebalancePrompt = newActiveCount >= 3
+                roleAllocation = nextAllocation,
+                appliedRecommendation = scaledPreset,
+                showRebalancePrompt = false
             )
         }
     }
@@ -75,14 +101,22 @@ class SyndicateViewModel(
         val updatedRoster = current.roster.filterNot { it.id == playerId }
         val updatedNarratorId = if (current.fixedNarratorId == playerId) null else current.fixedNarratorId
         rosterStorage.saveRosterAndNarrator(updatedRoster, updatedNarratorId)
+
         val newActiveCount = (updatedRoster.size - 1).coerceAtLeast(0)
+        val scaledPreset = SyndicateGameEngine.recommendBestSetup(newActiveCount)
+        val nextAllocation = scaledPreset?.allocation ?: current.roleAllocation
+        if (scaledPreset != null) {
+            rosterStorage.saveRoleAllocation(nextAllocation)
+        }
+
         _uiState.update {
             it.copy(
                 roster = updatedRoster,
                 fixedNarratorId = updatedNarratorId,
                 rosterInputError = null,
-                appliedRecommendation = null,
-                showRebalancePrompt = newActiveCount >= 3
+                roleAllocation = nextAllocation,
+                appliedRecommendation = scaledPreset,
+                showRebalancePrompt = false
             )
         }
     }
@@ -210,36 +244,123 @@ class SyndicateViewModel(
         }
     }
 
-    // --- Interactive Narrator Night Engine ---
+    // --- Interactive Narrator Night Engine (Independent Multi-Mafia & Multi-Doctor) ---
 
     fun advanceFromNightfall() {
         advanceNightStep()
     }
 
-    fun selectMafiaTarget(playerId: String) {
+    fun selectMafiaActorIndex(index: Int) {
+        val livingMafia = SyndicateGameEngine.livingMafiaActors(_uiState.value.activePlayers)
+        if (index !in livingMafia.indices) return
         _uiState.update {
-            it.copy(nightState = it.nightState.copy(mafiaTargetId = playerId))
+            it.copy(nightState = it.nightState.copy(currentMafiaActorIndex = index))
+        }
+    }
+
+    fun selectMafiaTarget(actorId: String, targetId: String) {
+        val current = _uiState.value
+        val livingMafia = SyndicateGameEngine.livingMafiaActors(current.activePlayers)
+        if (livingMafia.none { it.id == actorId }) return
+        val eligibleTargets = SyndicateGameEngine.eligibleMafiaTargets(current.activePlayers)
+        if (eligibleTargets.none { it.id == targetId }) return
+
+        _uiState.update { state ->
+            val updatedMap = state.nightState.mafiaTargetsByActor + (actorId to targetId)
+            state.copy(nightState = state.nightState.copy(mafiaTargetsByActor = updatedMap))
         }
     }
 
     fun confirmMafiaStep() {
-        if (_uiState.value.nightState.mafiaTargetId == null &&
-            SyndicateGameEngine.eligibleMafiaTargets(_uiState.value.activePlayers).isNotEmpty()
-        ) return
-        advanceNightStep()
+        val current = _uiState.value
+        val livingMafia = SyndicateGameEngine.livingMafiaActors(current.activePlayers)
+        val eligibleTargets = SyndicateGameEngine.eligibleMafiaTargets(current.activePlayers)
+        if (livingMafia.isEmpty() || eligibleTargets.isEmpty()) {
+            advanceNightStep()
+            return
+        }
+
+        val safeIndex = current.nightState.currentMafiaActorIndex.coerceIn(0, livingMafia.lastIndex)
+        val currentActor = livingMafia[safeIndex]
+        if (current.nightState.mafiaTargetsByActor[currentActor.id] == null) return
+
+        // Advance to next living Mafia operative who still needs to act (or next in order)
+        val nextUnchosenIndex = livingMafia.indexOfFirst { actor ->
+            current.nightState.mafiaTargetsByActor[actor.id] == null
+        }
+        if (safeIndex < livingMafia.lastIndex) {
+            _uiState.update {
+                it.copy(nightState = it.nightState.copy(currentMafiaActorIndex = safeIndex + 1))
+            }
+        } else if (nextUnchosenIndex != -1) {
+            _uiState.update {
+                it.copy(nightState = it.nightState.copy(currentMafiaActorIndex = nextUnchosenIndex))
+            }
+        } else {
+            advanceNightStep()
+        }
     }
 
-    fun selectDoctorTarget(playerId: String) {
+    fun selectDoctorActorIndex(index: Int) {
+        val livingDoctors = SyndicateGameEngine.livingDoctorActors(_uiState.value.activePlayers)
+        if (index !in livingDoctors.indices) return
         _uiState.update {
-            it.copy(nightState = it.nightState.copy(doctorSaveId = playerId))
+            it.copy(nightState = it.nightState.copy(currentDoctorActorIndex = index))
+        }
+    }
+
+    fun selectDoctorTarget(actorId: String, targetId: String) {
+        val current = _uiState.value
+        val actingDoctor = SyndicateGameEngine.livingDoctorActors(current.activePlayers)
+            .firstOrNull { it.id == actorId } ?: return
+        val eligibleTargets = SyndicateGameEngine.eligibleDoctorTargetsForActor(
+            players = current.activePlayers,
+            actingDoctor = actingDoctor
+        )
+        if (eligibleTargets.none { it.id == targetId }) return
+
+        _uiState.update { state ->
+            val updatedMap = state.nightState.doctorProtectionsByActor + (actorId to targetId)
+            state.copy(nightState = state.nightState.copy(doctorProtectionsByActor = updatedMap))
         }
     }
 
     fun confirmDoctorStep() {
-        if (_uiState.value.nightState.doctorSaveId == null &&
-            SyndicateGameEngine.eligibleDoctorTargets(_uiState.value.activePlayers).isNotEmpty()
-        ) return
-        advanceNightStep()
+        val current = _uiState.value
+        val livingDoctors = SyndicateGameEngine.livingDoctorActors(current.activePlayers)
+        if (livingDoctors.isEmpty()) {
+            advanceNightStep()
+            return
+        }
+
+        val safeIndex = current.nightState.currentDoctorActorIndex.coerceIn(0, livingDoctors.lastIndex)
+        val currentDoctor = livingDoctors[safeIndex]
+        val currentEligible = SyndicateGameEngine.eligibleDoctorTargetsForActor(
+            players = current.activePlayers,
+            actingDoctor = currentDoctor
+        )
+        if (currentEligible.isNotEmpty() &&
+            current.nightState.doctorProtectionsByActor[currentDoctor.id] == null
+        ) {
+            return
+        }
+
+        val nextUnchosenIndex = livingDoctors.indexOfFirst { doctor ->
+            val targets = SyndicateGameEngine.eligibleDoctorTargetsForActor(current.activePlayers, doctor)
+            targets.isNotEmpty() && current.nightState.doctorProtectionsByActor[doctor.id] == null
+        }
+
+        if (safeIndex < livingDoctors.lastIndex) {
+            _uiState.update {
+                it.copy(nightState = it.nightState.copy(currentDoctorActorIndex = safeIndex + 1))
+            }
+        } else if (nextUnchosenIndex != -1) {
+            _uiState.update {
+                it.copy(nightState = it.nightState.copy(currentDoctorActorIndex = nextUnchosenIndex))
+            }
+        } else {
+            advanceNightStep()
+        }
     }
 
     fun selectDetectiveTarget(playerId: String) {
@@ -309,28 +430,40 @@ class SyndicateViewModel(
             }
         } else {
             _uiState.update {
-                it.copy(nightState = it.nightState.copy(step = nextStep))
+                it.copy(
+                    nightState = it.nightState.copy(
+                        step = nextStep,
+                        currentMafiaActorIndex = if (nextStep == NightStep.MAFIA_WAKE) 0 else it.nightState.currentMafiaActorIndex,
+                        currentDoctorActorIndex = if (nextStep == NightStep.DOCTOR_WAKE) 0 else it.nightState.currentDoctorActorIndex
+                    )
+                )
             }
         }
     }
 
+    /**
+     * Transition to Day: Runs parity and win condition checks strictly at the transition to Day.
+     */
     fun proceedToMorningReport() {
         val current = _uiState.value
         val summary = current.nightState.resolutionSummary
-        val winnerAfterNight = SyndicateGameEngine.evaluateWinCondition(
+        val winnerAtDawn = SyndicateGameEngine.evaluateWinCondition(
             players = current.activePlayers,
             votedOutDuringDay = null
         )
 
-        if (winnerAfterNight != null) {
-            val nightDeathsText = summary?.eliminatedNames?.takeIf { it.isNotEmpty() }
-                ?.joinToString(" & ")?.let { "Night ${current.nightState.nightNumber} claimed $it. " }
-                ?: ""
+        if (winnerAtDawn != null) {
+            val leadHeadline = summary?.bulletins?.firstOrNull()?.headline
+            val closingReason = if (leadHeadline != null) {
+                "$leadHeadline ${winnerAtDawn.summary}"
+            } else {
+                winnerAtDawn.summary
+            }
             _uiState.update {
                 it.copy(
                     phase = GamePhase.CaseClosed(
-                        winner = winnerAfterNight,
-                        closingReason = nightDeathsText + winnerAfterNight.summary
+                        winner = winnerAtDawn,
+                        closingReason = closingReason
                     ),
                     isGodModePeekOpen = false
                 )
@@ -343,6 +476,8 @@ class SyndicateViewModel(
                 dayState = DayPhaseState(
                     dayNumber = current.nightState.nightNumber,
                     morningDeaths = summary?.eliminatedNames.orEmpty(),
+                    morningCasualties = summary?.casualties.orEmpty(),
+                    morningBulletins = summary?.bulletins.orEmpty(),
                     savedFromDeath = summary?.savedByDoctor == true && summary.eliminatedNames.isEmpty(),
                     remainingSeconds = DayPhaseState.DEFAULT_DISCUSSION_SECONDS,
                     isTimerRunning = false,
@@ -427,7 +562,8 @@ class SyndicateViewModel(
             if (player.id == targetId) {
                 player.copy(
                     isAlive = false,
-                    eliminationRecord = "Day ${current.dayState.dayNumber}"
+                    eliminationRecord = "Day ${current.dayState.dayNumber} · Voted Out",
+                    selfSavedLastNight = false
                 )
             } else {
                 player
@@ -462,7 +598,7 @@ class SyndicateViewModel(
         startNextNight(current.activePlayers, current.dayState.dayNumber + 1)
     }
 
-    private fun startNextNight(players: List<com.example.model.ActivePlayer>, nextNightNumber: Int) {
+    private fun startNextNight(players: List<ActivePlayer>, nextNightNumber: Int) {
         _uiState.update {
             it.copy(
                 activePlayers = players,
