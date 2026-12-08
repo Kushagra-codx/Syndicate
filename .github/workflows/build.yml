@@ -1,4 +1,4 @@
-name: Build Syndicate Debug APK
+name: Build Syndicate Release APK
 
 on:
   push:
@@ -20,29 +20,31 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Prepare debug keystore
+      - name: Prepare auto-signed release keystore
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
+          if [ ! -f my-upload-key.jks ]; then
             keytool -genkeypair -v \
-              -keystore debug.keystore \
+              -keystore my-upload-key.jks \
               -storepass android \
-              -alias androiddebugkey \
+              -alias upload \
               -keypass android \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+              -dname "CN=Syndicate Release,O=Syndicate,C=US"
           fi
 
-      - name: Build Debug APK
+      - name: Build Optimized Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
-      - name: Upload Syndicate Debug APK
+      - name: Upload Syndicate Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Syndicate-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Syndicate-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk

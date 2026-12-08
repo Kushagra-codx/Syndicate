@@ -275,7 +275,7 @@ fun DossierPrimaryButton(
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.98f else 1f,
         animationSpec = spring(stiffness = 600f, dampingRatio = 0.8f),
         label = "button_press_scale"
@@ -292,8 +292,9 @@ fun DossierPrimaryButton(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                val scale = pressScaleState.value
+                scaleX = scale
+                scaleY = scale
             },
         shape = RoundedCornerShape(4.dp),
         border = BorderStroke(
@@ -327,7 +328,7 @@ fun DossierOutlinedButton(
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.985f else 1f,
         animationSpec = spring(stiffness = 600f, dampingRatio = 0.8f),
         label = "outlined_button_press_scale"
@@ -344,8 +345,9 @@ fun DossierOutlinedButton(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                val scale = pressScaleState.value
+                scaleX = scale
+                scaleY = scale
             },
         shape = RoundedCornerShape(4.dp),
         border = BorderStroke(1.dp, if (enabled) borderColor else AgedBrassDeep.copy(alpha = 0.4f)),
@@ -402,7 +404,11 @@ fun RoleGuideBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.heightIn(max = 460.dp)
             ) {
-                items(Role.entries) { role ->
+                items(
+                    items = Role.entries,
+                    key = { it.name },
+                    contentType = { "role_guide_row" }
+                ) { role ->
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = SootSurface,
@@ -498,7 +504,11 @@ fun GodModePeekBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.heightIn(max = 420.dp)
             ) {
-                items(players, key = { it.id }) { player ->
+                items(
+                    items = players,
+                    key = { it.id },
+                    contentType = { "god_mode_peek_row" }
+                ) { player ->
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = if (player.isAlive) SootSurface else RecessedCharcoal,

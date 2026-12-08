@@ -99,6 +99,14 @@ fun SetupScreen(
     onOpenRoleGuide: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val highlightedRoles = remember(state.appliedRecommendation) {
+        state.appliedRecommendation?.highlightedRoles.orEmpty()
+    }
+    val fixedNarratorName = remember(state.fixedNarratorId, state.roster) {
+        state.fixedNarratorId?.let { id ->
+            state.roster.firstOrNull { it.id == id }?.name
+        }
+    }
 
     Scaffold(
         containerColor = ObsidianBase,
@@ -136,9 +144,8 @@ fun SetupScreen(
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                         } else {
-                            val narratorMode = if (state.fixedNarratorId != null) {
-                                val name = state.roster.firstOrNull { it.id == state.fixedNarratorId }?.name ?: ""
-                                "FIXED NARRATOR: ${name.uppercase()}"
+                            val narratorMode = if (fixedNarratorName != null) {
+                                "FIXED NARRATOR: ${fixedNarratorName.uppercase()}"
                             } else {
                                 "AUTO-ASSIGN RANDOM NARRATOR"
                             }
@@ -179,7 +186,7 @@ fun SetupScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Monospace Dossier Counters Framed in Fine Brass Boxes
-                item(key = "telemetry") {
+                item(key = "telemetry", contentType = "telemetry") {
                     RosterMathStrip(
                         totalPlayers = state.roster.size,
                         activePlayers = state.activePlayerCount,
@@ -188,7 +195,7 @@ fun SetupScreen(
                 }
 
                 // Section 1 Header: Suspect Roster
-                item(key = "roster_header") {
+                item(key = "roster_header", contentType = "section_header") {
                     SectionHeading(
                         index = "01",
                         title = stringResource(R.string.roster_section_title),
@@ -197,7 +204,7 @@ fun SetupScreen(
                 }
 
                 // Add Player Input Row
-                item(key = "add_player_row") {
+                item(key = "add_player_row", contentType = "add_player_row") {
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -274,7 +281,7 @@ fun SetupScreen(
                 }
 
                 // No Dedicated Narrator Radio Option
-                item(key = "no_dedicated_narrator") {
+                item(key = "no_dedicated_narrator", contentType = "narrator_auto_option") {
                     val isAutoSelected = state.fixedNarratorId == null
                     Surface(
                         shape = RoundedCornerShape(4.dp),
@@ -336,7 +343,7 @@ fun SetupScreen(
 
                 // Roster List or Dark Archival Empty State
                 if (state.roster.isEmpty()) {
-                    item(key = "empty_roster") {
+                    item(key = "empty_roster", contentType = "empty_roster") {
                         Surface(
                             shape = RoundedCornerShape(4.dp),
                             color = SootSurface,
@@ -364,7 +371,11 @@ fun SetupScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(state.roster, key = { _, p -> p.id }) { index, player ->
+                    itemsIndexed(
+                        items = state.roster,
+                        key = { _, p -> p.id },
+                        contentType = { _, _ -> "roster_player_row" }
+                    ) { index, player ->
                         val isNarrator = state.fixedNarratorId == player.id
                         Surface(
                             shape = RoundedCornerShape(4.dp),
@@ -443,7 +454,7 @@ fun SetupScreen(
                 }
 
                 // Section 2 Header: Role Allocation
-                item(key = "roles_header") {
+                item(key = "roles_header", contentType = "section_header") {
                     Spacer(modifier = Modifier.height(6.dp))
                     SectionHeading(
                         index = "02",
@@ -453,7 +464,7 @@ fun SetupScreen(
                 }
 
                 // One-Tap Recommended Balance Preset Button & Feedback Banners
-                item(key = "recommend_best_setup_controls") {
+                item(key = "recommend_best_setup_controls", contentType = "recommend_controls") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         RecommendSetupButton(
                             enabled = state.activePlayerCount >= 3,
@@ -524,14 +535,19 @@ fun SetupScreen(
                 }
 
                 // Live Role Steppers
-                val highlightedRoles = state.appliedRecommendation?.highlightedRoles.orEmpty()
-                itemsIndexed(Role.configurableRoles, key = { _, role -> role.name }) { _, role ->
+                itemsIndexed(
+                    items = Role.configurableRoles,
+                    key = { _, role -> role.name },
+                    contentType = { _, _ -> "role_stepper_row" }
+                ) { _, role ->
                     val count = state.roleAllocation.countFor(role)
-                    val canIncrement = SyndicateGameEngine.canIncrementRole(
-                        allocation = state.roleAllocation,
-                        role = role,
-                        activePlayerCount = state.activePlayerCount
-                    )
+                    val canIncrement = remember(state.roleAllocation, state.activePlayerCount, role) {
+                        SyndicateGameEngine.canIncrementRole(
+                            allocation = state.roleAllocation,
+                            role = role,
+                            activePlayerCount = state.activePlayerCount
+                        )
+                    }
                     RoleStepperRow(
                         role = role,
                         count = count,
@@ -544,7 +560,7 @@ fun SetupScreen(
                 }
 
                 // Auto-filled Citizen Row
-                item(key = "citizen_autofill") {
+                item(key = "citizen_autofill", contentType = "citizen_autofill") {
                     val isCitizenHighlighted = Role.CITIZEN in highlightedRoles
                     Surface(
                         shape = RoundedCornerShape(4.dp),
@@ -606,7 +622,7 @@ fun SetupScreen(
                 }
 
                 // House Rules Footnote Card
-                item(key = "house_rules_note") {
+                item(key = "house_rules_note", contentType = "house_rules") {
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = SootSurface,
@@ -757,7 +773,7 @@ private fun RecommendSetupButton(
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.985f else 1f,
         animationSpec = spring(stiffness = 600f, dampingRatio = 0.8f),
         label = "recommend_button_scale"
@@ -780,6 +796,7 @@ private fun RecommendSetupButton(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .graphicsLayer {
+                val scale = scaleState.value
                 scaleX = scale
                 scaleY = scale
             }

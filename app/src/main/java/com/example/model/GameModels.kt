@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
+
 enum class Team(val label: String) {
     MAFIA("MAFIA"),
     TOWN("TOWN"),
@@ -78,11 +80,13 @@ enum class Role(
     }
 }
 
+@Immutable
 data class RosterPlayer(
     val id: String,
     val name: String
 )
 
+@Immutable
 data class RoleAllocation(
     val mafia: Int = 1,
     val godfather: Int = 0,
@@ -118,6 +122,7 @@ data class RoleAllocation(
     }
 }
 
+@Immutable
 data class ActivePlayer(
     val id: String,
     val name: String,
@@ -136,6 +141,7 @@ enum class NightStep {
     RESOLUTION
 }
 
+@Immutable
 data class NightResolutionSummary(
     val nightNumber: Int,
     val eliminatedPlayerIds: List<String>,
@@ -144,6 +150,7 @@ data class NightResolutionSummary(
     val vigilanteFiredThisNight: Boolean
 )
 
+@Immutable
 data class NightTurnState(
     val nightNumber: Int = 1,
     val step: NightStep = NightStep.NIGHTFALL,
@@ -155,6 +162,7 @@ data class NightTurnState(
     val resolutionSummary: NightResolutionSummary? = null
 )
 
+@Immutable
 data class DayPhaseState(
     val dayNumber: Int = 1,
     val morningDeaths: List<String> = emptyList(),
@@ -191,6 +199,7 @@ enum class WinningFaction(
     )
 }
 
+@Immutable
 sealed interface GamePhase {
     data object Setup : GamePhase
     data object NarratorHandoff : GamePhase
@@ -205,6 +214,7 @@ sealed interface GamePhase {
     ) : GamePhase
 }
 
+@Immutable
 data class RecommendedPreset(
     val activePlayerCount: Int,
     val allocation: RoleAllocation,
@@ -213,6 +223,7 @@ data class RecommendedPreset(
     val highlightedRoles: Set<Role>
 )
 
+@Immutable
 data class SyndicateUiState(
     val roster: List<RosterPlayer> = emptyList(),
     val playerNameInput: String = "",

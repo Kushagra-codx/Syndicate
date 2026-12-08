@@ -37,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -218,9 +219,13 @@ fun GodModeScreen(
     onOpenRoleGuide: () -> Unit,
     onRequestExitCase: () -> Unit
 ) {
-    val mafiaCount = activePlayers.count { it.role.team == Team.MAFIA }
-    val townCount = activePlayers.count { it.role.team == Team.TOWN }
-    val neutralCount = activePlayers.count { it.role.team == Team.NEUTRAL }
+    val (mafiaCount, townCount, neutralCount) = remember(activePlayers) {
+        Triple(
+            activePlayers.count { it.role.team == Team.MAFIA },
+            activePlayers.count { it.role.team == Team.TOWN },
+            activePlayers.count { it.role.team == Team.NEUTRAL }
+        )
+    }
 
     Scaffold(
         containerColor = ObsidianBase,
@@ -307,7 +312,11 @@ fun GodModeScreen(
                     }
                 }
 
-                itemsIndexed(activePlayers, key = { _, p -> p.id }) { index, player ->
+                itemsIndexed(
+                    items = activePlayers,
+                    key = { _, p -> p.id },
+                    contentType = { _, _ -> "god_mode_player_row" }
+                ) { index, player ->
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = SootSurface,
@@ -373,7 +382,7 @@ fun CardRevealScreen(
     val density = LocalDensity.current.density
     var isHolding by remember(player.id) { mutableStateOf(false) }
 
-    val flipRotation by animateFloatAsState(
+    val flipRotationState = animateFloatAsState(
         targetValue = if (isHolding) 180f else 0f,
         animationSpec = spring(
             stiffness = Spring.StiffnessMediumLow,
@@ -381,7 +390,10 @@ fun CardRevealScreen(
         ),
         label = "card_flip_rotation"
     )
-    val isFaceUp = flipRotation >= 90f
+    // Only triggers recomposition once when crossing the 90-degree midpoint, not 60 times/sec
+    val isFaceUp by remember(player.id) {
+        derivedStateOf { flipRotationState.value >= 90f }
+    }
     val isLastPlayer = playerIndex == totalPlayers - 1
 
     Scaffold(
@@ -464,7 +476,7 @@ fun CardRevealScreen(
                         }
                     }
                     .graphicsLayer {
-                        rotationY = flipRotation
+                        rotationY = flipRotationState.value
                         cameraDistance = 14f * density
                     }
             ) {

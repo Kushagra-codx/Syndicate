@@ -176,7 +176,7 @@ fun CaseClosedScreen(
                     )
                 }
 
-                items(players, key = { it.id }) { player ->
+                items(players, key = { it.id }, contentType = { "case_closed_player_row" }) { player ->
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = if (player.isAlive) SootSurface else RecessedCharcoal,

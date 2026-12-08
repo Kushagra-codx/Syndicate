@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,9 +82,11 @@ fun DayPhaseScreen(
     onRequestExitCase: () -> Unit
 ) {
     val day = state.dayState
-    val livingPlayers = state.livingPlayers
-    val eliminatedPlayers = state.activePlayers.filterNot { it.isAlive }
-    val selectedTarget = livingPlayers.firstOrNull { it.id == day.selectedVoteTargetId }
+    val livingPlayers = remember(state.activePlayers) { state.livingPlayers }
+    val eliminatedPlayers = remember(state.activePlayers) { state.activePlayers.filterNot { it.isAlive } }
+    val selectedTarget = remember(livingPlayers, day.selectedVoteTargetId) {
+        livingPlayers.firstOrNull { it.id == day.selectedVoteTargetId }
+    }
     val haptic = LocalHapticFeedback.current
 
     // Built-in 3-minute countdown timer driven by Compose LaunchedEffect
@@ -256,7 +259,7 @@ fun DayPhaseScreen(
                 }
 
                 // Living Players Voting List (Dead Players Excluded)
-                items(livingPlayers, key = { it.id }) { player ->
+                items(livingPlayers, key = { it.id }, contentType = { "day_vote_row" }) { player ->
                     val isSelected = day.selectedVoteTargetId == player.id
                     Surface(
                         shape = RoundedCornerShape(4.dp),
@@ -322,7 +325,7 @@ fun DayPhaseScreen(
                             color = DimmedInk
                         )
                     }
-                    items(eliminatedPlayers, key = { "dead_${it.id}" }) { dead ->
+                    items(eliminatedPlayers, key = { "dead_${it.id}" }, contentType = { "day_dead_row" }) { dead ->
                         Surface(
                             shape = RoundedCornerShape(4.dp),
                             color = RecessedCharcoal,

@@ -34,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -90,12 +91,12 @@ fun NightEngineScreen(
     onRequestExitCase: () -> Unit
 ) {
     val night = state.nightState
-    val livingPlayers = state.livingPlayers
-    val eliminatedPlayers = state.activePlayers.filterNot { it.isAlive }
-    val mafiaTargets = SyndicateGameEngine.eligibleMafiaTargets(state.activePlayers)
-    val doctorTargets = SyndicateGameEngine.eligibleDoctorTargets(state.activePlayers)
-    val detectiveTargets = SyndicateGameEngine.eligibleDetectiveTargets(state.activePlayers)
-    val vigilanteTargets = SyndicateGameEngine.eligibleVigilanteTargets(state.activePlayers)
+    val livingPlayers = remember(state.activePlayers) { state.livingPlayers }
+    val eliminatedPlayers = remember(state.activePlayers) { state.activePlayers.filterNot { it.isAlive } }
+    val mafiaTargets = remember(state.activePlayers) { SyndicateGameEngine.eligibleMafiaTargets(state.activePlayers) }
+    val doctorTargets = remember(state.activePlayers) { SyndicateGameEngine.eligibleDoctorTargets(state.activePlayers) }
+    val detectiveTargets = remember(state.activePlayers) { SyndicateGameEngine.eligibleDetectiveTargets(state.activePlayers) }
+    val vigilanteTargets = remember(state.activePlayers) { SyndicateGameEngine.eligibleVigilanteTargets(state.activePlayers) }
 
     val (bottomLabel, bottomEnabled, bottomTag, bottomAction) = when (night.step) {
         NightStep.NIGHTFALL -> Quadruple(
@@ -229,7 +230,7 @@ fun NightEngineScreen(
                                 accentColor = OxbloodText
                             )
                         }
-                        items(mafiaTargets, key = { it.id }) { player ->
+                        items(mafiaTargets, key = { it.id }, contentType = { "night_target_row" }) { player ->
                             TargetSelectionRow(
                                 player = player,
                                 selected = night.mafiaTargetId == player.id,
@@ -264,7 +265,7 @@ fun NightEngineScreen(
                                 accentColor = AgedBrass
                             )
                         }
-                        items(doctorTargets, key = { it.id }) { player ->
+                        items(doctorTargets, key = { it.id }, contentType = { "night_target_row" }) { player ->
                             TargetSelectionRow(
                                 player = player,
                                 selected = night.doctorSaveId == player.id,
@@ -298,7 +299,7 @@ fun NightEngineScreen(
                                 DetectiveResultBanner(target = investigated)
                             }
                         }
-                        items(detectiveTargets, key = { it.id }) { player ->
+                        items(detectiveTargets, key = { it.id }, contentType = { "night_target_row" }) { player ->
                             TargetSelectionRow(
                                 player = player,
                                 selected = night.detectiveInvestigatedId == player.id,
@@ -382,7 +383,7 @@ fun NightEngineScreen(
                         }
 
                         if (night.vigilanteFiresTonight) {
-                            items(vigilanteTargets, key = { it.id }) { player ->
+                            items(vigilanteTargets, key = { it.id }, contentType = { "night_target_row" }) { player ->
                                 TargetSelectionRow(
                                     player = player,
                                     selected = night.vigilanteTargetId == player.id,

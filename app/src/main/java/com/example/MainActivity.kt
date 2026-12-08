@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,6 +68,10 @@ fun SyndicateAppRoot(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val narratorName = state.assignedNarrator?.name ?: "Narrator"
+    val openRoleGuide = remember(viewModel) { { viewModel.setRoleGuideOpen(true) } }
+    val closeRoleGuide = remember(viewModel) { { viewModel.setRoleGuideOpen(false) } }
+    val openGodModePeek = remember(viewModel) { { viewModel.setGodModePeekOpen(true) } }
+    val closeGodModePeek = remember(viewModel) { { viewModel.setGodModePeekOpen(false) } }
 
     // Intercept system back during active games to preserve secrecy & prevent accidental resets
     BackHandler(enabled = state.phase !is GamePhase.Setup) {
@@ -96,7 +101,7 @@ fun SyndicateAppRoot(
                     onDecrementRole = viewModel::decrementRole,
                     onApplyRecommendedSetup = viewModel::applyRecommendedSetup,
                     onStartCase = viewModel::startCase,
-                    onOpenRoleGuide = { viewModel.setRoleGuideOpen(true) }
+                    onOpenRoleGuide = openRoleGuide
                 )
             }
 
@@ -114,7 +119,7 @@ fun SyndicateAppRoot(
                     narratorName = narratorName,
                     activePlayers = state.activePlayers,
                     onBeginCardReveals = viewModel::beginCardReveals,
-                    onOpenRoleGuide = { viewModel.setRoleGuideOpen(true) },
+                    onOpenRoleGuide = openRoleGuide,
                     onRequestExitCase = viewModel::requestExitCase
                 )
             }
@@ -128,7 +133,7 @@ fun SyndicateAppRoot(
                         totalPlayers = state.activePlayers.size,
                         onCardViewed = viewModel::markCurrentPlayerCardViewed,
                         onNextPlayer = viewModel::advanceToNextPlayerCard,
-                        onOpenRoleGuide = { viewModel.setRoleGuideOpen(true) },
+                        onOpenRoleGuide = openRoleGuide,
                         onRequestExitCase = viewModel::requestExitCase
                     )
                 }
@@ -156,8 +161,8 @@ fun SyndicateAppRoot(
                     onSelectVigilanteTarget = viewModel::selectVigilanteTarget,
                     onConfirmVigilanteStep = viewModel::confirmVigilanteStep,
                     onProceedToMorning = viewModel::proceedToMorningReport,
-                    onOpenRoleGuide = { viewModel.setRoleGuideOpen(true) },
-                    onOpenGodModePeek = { viewModel.setGodModePeekOpen(true) },
+                    onOpenRoleGuide = openRoleGuide,
+                    onOpenGodModePeek = openGodModePeek,
                     onRequestExitCase = viewModel::requestExitCase
                 )
             }
@@ -172,8 +177,8 @@ fun SyndicateAppRoot(
                     onSelectVoteTarget = viewModel::selectDayVoteTarget,
                     onConfirmElimination = viewModel::confirmDayElimination,
                     onSkipVote = viewModel::skipDayVote,
-                    onOpenRoleGuide = { viewModel.setRoleGuideOpen(true) },
-                    onOpenGodModePeek = { viewModel.setGodModePeekOpen(true) },
+                    onOpenRoleGuide = openRoleGuide,
+                    onOpenGodModePeek = openGodModePeek,
                     onRequestExitCase = viewModel::requestExitCase
                 )
             }
@@ -186,7 +191,7 @@ fun SyndicateAppRoot(
                     narratorName = narratorName,
                     players = state.activePlayers,
                     onPlayAgainSameRoster = viewModel::playAgainSameRoster,
-                    onOpenRoleGuide = { viewModel.setRoleGuideOpen(true) }
+                    onOpenRoleGuide = openRoleGuide
                 )
             }
         }
@@ -194,7 +199,7 @@ fun SyndicateAppRoot(
 
     if (state.isRoleGuideOpen) {
         RoleGuideBottomSheet(
-            onDismiss = { viewModel.setRoleGuideOpen(false) }
+            onDismiss = closeRoleGuide
         )
     }
 
@@ -203,7 +208,7 @@ fun SyndicateAppRoot(
             narratorName = narratorName,
             players = state.activePlayers,
             vigilanteBulletUsed = state.vigilanteBulletUsed,
-            onDismiss = { viewModel.setGodModePeekOpen(false) }
+            onDismiss = closeGodModePeek
         )
     }
 
