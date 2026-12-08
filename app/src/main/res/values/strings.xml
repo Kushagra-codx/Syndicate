@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Syndicate</string>
+    <string name="dossier_case_subtitle">CASE FILE NO. 1954 · PASS &amp; PLAY</string>
+    <string name="role_guide_title">Role Guide</string>
+    <string name="role_guide_subtitle">CONFIDENTIAL FIELD MANUAL</string>
+    <string name="roster_section_title">Suspect Roster</string>
+    <string name="add_player_placeholder">Enter player name</string>
+    <string name="add_player_action">Add</string>
+    <string name="no_dedicated_narrator">No Dedicated Narrator</string>
+    <string name="no_dedicated_narrator_hint">One random player will be drawn as Narrator</string>
+    <string name="fixed_narrator_badge">NARRATOR</string>
+    <string name="roles_section_title">Role Allocation</string>
+    <string name="citizen_auto_fill">Auto-filled from remaining active slots</string>
+    <string name="start_case_action">Deal Secret Cards</string>
+    <string name="continue_action">Continue</string>
+    <string name="begin_card_reveals_action">Begin Player Card Reveals</string>
+    <string name="hold_to_reveal_prompt">PRESS &amp; HOLD CARD TO INSPECT</string>
+    <string name="release_to_hide_prompt">RELEASE FINGER TO SEAL DOSSIER</string>
+    <string name="next_player_action">Next Player</string>
+    <string name="begin_night_action">Begin Night 1</string>
+    <string name="god_mode_title">Narrator Master Sheet</string>
+    <string name="god_mode_subtitle">EYES ONLY · GOD MODE DOSSIER</string>
+    <string name="narrator_script_label">READ ALOUD</string>
+    <string name="skip_vote_action">Skip Vote / No Elimination</string>
+    <string name="case_closed_title">Case Closed</string>
+    <string name="play_again_same_roster">Play Again (Same Roster)</string>
+    <string name="exit_case_title">Abandon Active Case?</string>
+    <string name="exit_case_message">All current roles, night records, and survival states will be cleared. Your saved player roster remains intact.</string>
+    <string name="exit_case_confirm">Return to Setup</string>
+    <string name="cancel_action">Cancel</string>
+</resources>

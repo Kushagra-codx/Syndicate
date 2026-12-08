@@ -1,0 +1,6 @@
+{
+  "name": "Syndicate",
+  "description": "Tactile 1950s noir pass-and-play Mafia party game with a guided spoken-script Narrator Engine, 3D hold-to-reveal role cards, and automatic win detection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
